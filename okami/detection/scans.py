@@ -4,6 +4,9 @@ Détection de scans réseau : SYN, FIN, NULL et XMAS (fenêtre glissante).
 **Logique pure** : aucune dépendance à l'interface ni à Discord. ``feed``
 retourne les messages d'alerte produits par le paquet ; c'est au module
 appelant de les afficher et de les envoyer. Testable sans fenêtre (pytest).
+
+Les seuils viennent d'un ``RuleSet`` (okami.conf, section ``[Rules]``) :
+voir ``okami.detection.rules``.
 """
 from __future__ import annotations
 
@@ -12,18 +15,14 @@ from datetime import datetime
 
 import scapy.all as scp
 
+from .rules import DEFAULT_RULES, RuleSet
+
 
 class ScanDetector:
     """Compte les tentatives par IP et signale les scans au-delà des seuils."""
 
-    SYN_THRESHOLD = 20    # paquets SYNs vers la même IP dans la fenêtre
-    FIN_THRESHOLD = 5
-    NULL_THRESHOLD = 5
-    XMAS_THRESHOLD = 5
-    TIME_WINDOW = 20.0    # secondes : fenêtre de détection et de cooldown
-    PURGE_EVERY = 1_000   # paquets entre deux purges des tables
-
-    def __init__(self):
+    def __init__(self, rules: RuleSet = DEFAULT_RULES):
+        self.rules = rules
         self.scan_attempts: dict[str, list] = defaultdict(list)
         self.alerted_ips: dict[str, float] = {}
         self._since_purge = 0
@@ -41,17 +40,18 @@ class ScanDetector:
 
         src_ip = pkt[scp.IP].src
         dst_ip = pkt[scp.IP].dst
+        r = self.rules
 
         if pkt.haslayer(scp.TCP):
             flags = pkt[scp.TCP].flags
             if flags == "S":
-                kind, threshold = "SYN", self.SYN_THRESHOLD
+                kind, threshold = "SYN", r.syn_threshold
             elif flags == "F":
-                kind, threshold = "FIN", self.FIN_THRESHOLD
+                kind, threshold = "FIN", r.fin_threshold
             elif flags == 0:
-                kind, threshold = "NULL", self.NULL_THRESHOLD
+                kind, threshold = "NULL", r.null_threshold
             elif flags == 0x29:
-                kind, threshold = "XMAS", self.XMAS_THRESHOLD
+                kind, threshold = "XMAS", r.xmas_threshold
             else:
                 kind = None
 
@@ -60,7 +60,7 @@ class ScanDetector:
                 attempts.append((kind, now))
                 recent = [
                     t for k, t in attempts
-                    if k == kind and now - t <= self.TIME_WINDOW
+                    if k == kind and now - t <= r.window
                 ]
                 if len(recent) >= threshold:
                     message = self._message(kind, src_ip, len(recent), now)
@@ -68,11 +68,11 @@ class ScanDetector:
                         messages.append((src_ip, dst_ip, message))
                 # Nettoyage des tentatives hors fenêtre pour cette IP.
                 self.scan_attempts[src_ip] = [
-                    a for a in attempts if now - a[1] <= self.TIME_WINDOW
+                    a for a in attempts if now - a[1] <= r.window
                 ]
 
         self._since_purge += 1
-        if self._since_purge >= self.PURGE_EVERY:
+        if self._since_purge >= r.purge_every:
             self._since_purge = 0
             self.purge(now)
         return messages
@@ -89,25 +89,26 @@ class ScanDetector:
         )
 
     def _accept(self, src_ip: str, now: float, local_srcs) -> bool:
-        """Cooldown par IP : une alerte toutes les ``TIME_WINDOW`` secondes."""
+        """Cooldown par IP : une alerte toutes les ``rules.window`` secondes."""
         if src_ip in local_srcs:
             return False
         last = self.alerted_ips.get(src_ip)
-        if last is not None and now - last < self.TIME_WINDOW:
+        if last is not None and now - last < self.rules.window:
             return False
         self.alerted_ips[src_ip] = now
         return True
 
     def purge(self, now: float) -> None:
         """Oublie les IPs et tentatives trop vieilles (mémoire bornée)."""
+        window = self.rules.window
         for ip in [
             ip for ip, ts in self.alerted_ips.items()
-            if now - ts > self.TIME_WINDOW
+            if now - ts > window
         ]:
             del self.alerted_ips[ip]
         for ip in [
             ip for ip, attempts in self.scan_attempts.items()
-            if not attempts or now - attempts[-1][1] > self.TIME_WINDOW
+            if not attempts or now - attempts[-1][1] > window
         ]:
             del self.scan_attempts[ip]
 

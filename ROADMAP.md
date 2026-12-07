@@ -139,17 +139,23 @@ paquets → suivi de flux (5-tuple) → 15 features NSL-KDD → XGBoost → (lab
 
 ### Lot 6 — Détection élargie
 
-- **Scan UDP** (UDP NULL / UDP scan) et **balayage ICMP** (ping sweep).
-- **Floods** : SYN flood, UDP flood, ICMP flood (détection par *tax* de
-  paquets/s sur une fenêtre, pas seulement par comptage cumulé).
-- **Découverte d'hôte** (arping, port 0).
-- **Désynchronisation TCP** (paquets anormaux : flags invalides, paquets
-  hors état de connexion).
-- **Règles configurables** : passer les seuils (`SYN_THRESHOLD`, …) dans
-  `okami.conf` ou un fichier de règles YAML, au lieu des constantes en dur.
-- **Score d'attaquant** : corréler les alertes par IP (fenêtre longue) pour
-  remonter un « top des sources suspectes ».
-- *(Optionnel, à encadrer)* mode actif : bannissement automatique de l'IP
+- ✅ **Scan UDP** et **balayage ICMP** (ping sweep) : `okami/detection/recon.py`
+  (comptage de *cibles distinctes* par source dans la fenêtre glissante).
+- ✅ **Floods** : SYN flood, UDP flood, ICMP flood — détection par *taux* de
+  paquets/s sur une fenêtre courte (`flood_window`), `okami/detection/floods.py`.
+- ✅ **Découverte d'hôte** : arping (ARP who-has) et probes **port 0**.
+- ✅ **Désynchronisation TCP** : drapeaux interdits par la RFC 793
+  (SYN+FIN, SYN+RST, FIN+RST, tous les drapeaux) + ACK hors connexion
+  jamais vue s'ouvrir — `okami/detection/desync.py`.
+- ✅ **Règles configurables** : section `[Rules]` de `okami.conf` →
+  `RuleSet` (`okami/detection/rules.py`) injecté dans chaque détecteur ;
+  plus de constantes en dur, seuils testables par jeu maison.
+- ✅ **Score d'attaquant** : `AttackerScore` corrèle toutes les alertes par
+  IP sur `score_window` (10 min) — menu **Outils → Top des sources
+  suspectes** + top affiché dans la barre d'état.
+- ✅ Tests : 72 tests pytest (scans, recon, floods, desync, score, config,
+  ML) — `ruff` et `mypy` nuls, intégration 51/51.
+- ⬜ *(Optionnel, à encadrer)* mode actif : bannissement automatique de l'IP
   via `netsh advfirewall` / `iptables`, avec liste blanche et mode « simulation ».
 
 ---

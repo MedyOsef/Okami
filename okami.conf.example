@@ -33,3 +33,35 @@ check_packets = 50
 min_packets = 4
 # false = mode observation (affichage uniquement), true = alertes Discord
 alert = false
+
+[Rules]
+# Seuils des règles de détection — fenêtre glissante en secondes
+window = 20.0
+# Paquets entre deux purges des tables mémoire
+purge_every = 1000
+
+# Scans TCP : paquets vers la même IP dans la fenêtre
+syn_threshold = 20
+fin_threshold = 5
+null_threshold = 5
+xmas_threshold = 5
+
+# Découverte d'hôte : ports/hôtes distincts dans la fenêtre
+udp_threshold = 10
+icmp_threshold = 10
+arp_threshold = 10
+port0_threshold = 5
+
+# Rafales : paquets maximum par IP dans flood_window (secondes)
+flood_window = 1.0
+syn_flood_rate = 100
+udp_flood_rate = 300
+icmp_flood_rate = 100
+
+# Désynchronisation TCP : drapeaux impossibles + ACK sans connexion vue
+desync_invalid = true
+desync_ack_threshold = 10
+
+# Score d'attaquant : fenêtre de corrélation (s) et taille du top
+score_window = 600.0
+score_top = 10

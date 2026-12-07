@@ -13,9 +13,15 @@ l'interface et, si vous le souhaitez, sur Discord.
 
 - **Capture temps réel** : sélection d'interface, filtre BPF, export `.pcap`,
   mémoire bornée (20 000 paquets) — stable sur les captures longues.
-- **Détection par règles** : scans SYN / FIN / NULL / XMAS, fenêtre
-  glissante, cooldown par IP, nos propres paquets ne déclenchent jamais
-  d'alerte.
+- **Détection par règles** : scans SYN / FIN / NULL / XMAS, **scan UDP**,
+  **balayage ICMP**, **découverte ARP** (arping), probes **port 0**,
+  **floods** (SYN / UDP / ICMP, détection par *taux* de paquets/s),
+  **désynchronisation TCP** (drapeaux RFC 793 interdits, ACK hors
+  connexion) — fenêtre glissante, cooldown par IP, nos propres paquets
+  ne déclenchent jamais d'alerte. Tous les seuils sont configurables
+  (section `[Rules]` de `okami.conf`).
+- **Score d'attaquant** : les alertes sont corrélées par IP sur une
+  fenêtre longue (10 min) → menu **Outils → Top des sources suspectes**.
 - **Détection par IA** : suivi des flux (5-tuple), reconstruction des
   **15 features NSL-KDD** attendues par le modèle, inférence XGBoost
   **tous les N paquets** (pas par paquet), panneau *MENACES IA* dédié.
@@ -64,6 +70,10 @@ cp okami.conf.example okami.conf   # Windows : copy okami.conf.example okami.con
 | `[ML]`      | `threshold`  | probabilité minimum d'attaque (0.85)          |
 | `[ML]`      | `check_packets` | paquets entre deux inférences (50)         |
 | `[ML]`      | `alert`      | `true` = envoyer les détections IA sur Discord |
+| `[Rules]`   | `window` / `purge_every` | fenêtre glissante (20 s) et purge mémoire |
+| `[Rules]`   | `*_threshold` | seuils par règle (`syn_threshold`, `udp_threshold`, `arp_threshold`, …) |
+| `[Rules]`   | `flood_window` + `*_flood_rate` | taux maximal de paquets/s par rafale |
+| `[Rules]`   | `score_window` / `score_top` | fenêtre et taille du top des suspects |
 
 > **Secrets** : `okami.conf` n'est **jamais** commité (ignoré par git). Pour
 > garder le webhook hors de tout fichier, exportez la variable
@@ -82,13 +92,14 @@ python okami.py     # en administrateur sous Windows (Npcap l'exige)
 ## Tests
 
 ```powershell
-python -m pytest        # 35 tests unitaires, sans fenêtre ni capture (5 s)
+python -m pytest        # 72 tests unitaires, sans fenêtre ni capture (5 s)
 python test_okami.py    # tests d'intégration : fenêtre + capture réelle
 ```
 
-Les tests unitaires couvrent la détection des 4 scans sur paquets
-synthétiques, le bornage mémoire, la lecture de configuration et
-l'extraction des 15 features / l'inférence IA.
+Les tests unitaires couvrent toutes les règles de détection (scans,
+recon, floods, désynchronisation, score) sur paquets synthétiques, le
+bornage mémoire, la lecture de configuration et l'extraction des
+15 features / l'inférence IA.
 
 ## Architecture
 
@@ -101,7 +112,12 @@ okami/
 │   ├── packets.py       stockage de paquets borné et thread-safe
 │   └── capture.py       thread de capture unique (Scapy), callbacks purs
 ├── detection/
-│   └── scans.py         règles SYN / FIN / NULL / XMAS (logique pure)
+│   ├── rules.py          RuleSet : seuils lus dans okami.conf [Rules]
+│   ├── scans.py          scans SYN / FIN / NULL / XMAS
+│   ├── recon.py          scan UDP, ping sweep ICMP, ARP, port 0
+│   ├── floods.py         rafales par taux (paquets/s, fenêtre courte)
+│   ├── desync.py         drapeaux TCP invalides, ACK hors connexion
+│   └── score.py          score d'attaquant (top des sources suspectes)
 ├── alerting/
 │   └── discord.py       envoi asynchrone des alertes (file + délai max)
 └── ui/

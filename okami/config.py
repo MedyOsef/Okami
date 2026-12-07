@@ -118,6 +118,39 @@ ml_threshold = _as_float(_get("ML", "threshold"), 0.85)
 ml_check_packets = max(1, _as_int(_get("ML", "check_packets"), 50))
 ml_min_packets = max(1, _as_int(_get("ML", "min_packets"), 4))
 
+# --- Règles de détection (section [Rules]) ---------------------------------
+# Les seuils vivaient en constantes dans le code : maintenant configurables.
+rule_window = max(0.1, _as_float(_get("Rules", "window"), 20.0))
+rule_purge_every = max(1, _as_int(_get("Rules", "purge_every"), 1_000))
+
+# Scans TCP (fenêtre glissante de rule_window secondes)
+rule_syn_threshold = max(1, _as_int(_get("Rules", "syn_threshold"), 20))
+rule_fin_threshold = max(1, _as_int(_get("Rules", "fin_threshold"), 5))
+rule_null_threshold = max(1, _as_int(_get("Rules", "null_threshold"), 5))
+rule_xmas_threshold = max(1, _as_int(_get("Rules", "xmas_threshold"), 5))
+
+# Découverte : scan UDP, balayage ICMP, ARP, port 0
+rule_udp_threshold = max(1, _as_int(_get("Rules", "udp_threshold"), 10))
+rule_icmp_threshold = max(1, _as_int(_get("Rules", "icmp_threshold"), 10))
+rule_arp_threshold = max(1, _as_int(_get("Rules", "arp_threshold"), 10))
+rule_port0_threshold = max(1, _as_int(_get("Rules", "port0_threshold"), 5))
+
+# Rafales : fenêtre courte, nombre maximal de paquets par seconde et par IP
+rule_flood_window = max(0.1, _as_float(_get("Rules", "flood_window"), 1.0))
+rule_syn_flood_rate = max(1, _as_int(_get("Rules", "syn_flood_rate"), 100))
+rule_udp_flood_rate = max(1, _as_int(_get("Rules", "udp_flood_rate"), 300))
+rule_icmp_flood_rate = max(1, _as_int(_get("Rules", "icmp_flood_rate"), 100))
+
+# Désynchronisation TCP (drapeaux impossibles, ACK hors connexion)
+rule_desync_invalid = _as_bool(_get("Rules", "desync_invalid"), True)
+rule_desync_ack_threshold = max(
+    1, _as_int(_get("Rules", "desync_ack_threshold"), 10)
+)
+
+# Score d'attaquant : corrélation des alertes par IP (fenêtre longue)
+rule_score_window = max(1.0, _as_float(_get("Rules", "score_window"), 600.0))
+rule_score_top = max(1, _as_int(_get("Rules", "score_top"), 10))
+
 # Chemins : ceux de okami.conf s'ils sont utilisables, sinon les replis.
 log_dir = _ensure_dir(
     _as_path(_get("Files", "login_path"), DEFAULT_LOG_DIR),

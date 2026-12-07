@@ -31,7 +31,14 @@ from scapy.arch import get_if_list
 from .. import config, ml
 from ..alerting import discord as alerts
 from ..core import PacketStore, Sniffer
-from ..detection import ScanDetector
+from ..detection import (
+    AttackerScore,
+    DesyncDetector,
+    FloodDetector,
+    ReconDetector,
+    RuleSet,
+    ScanDetector,
+)
 
 logger = config.setup_logging()
 
@@ -47,9 +54,10 @@ UI_REFRESH_MS = 250    # cadence de rafraîchissement de l'interface
 SNIFF_TIMEOUT = 1      # s : permet d'arrêter la capture sans attendre un paquet
 MAX_SNIFF_ERRORS = 5   # erreurs consécutives avant abandon
 
-# Fenêtres partagées avec les modules de détection (source unique : ScanDetector).
-TIME_WINDOW = ScanDetector.TIME_WINDOW
-PURGE_EVERY = ScanDetector.PURGE_EVERY
+# Seuils des règles (source unique : okami.conf [Rules] → RuleSet).
+RULES = RuleSet.from_config()
+TIME_WINDOW = RULES.window
+PURGE_EVERY = RULES.purge_every
 
 # ---------------------------------------------------------------------------
 # État partagé
@@ -73,8 +81,16 @@ ui_queue: "queue.Queue[tuple]" = queue.Queue()
 # Compteurs de protocoles : mis à jour à l'arrivée, lus par le graphe (O(1)).
 proto_counts = {"TCP": 0, "UDP": 0, "ICMP": 0, "Other": 0}
 
-# Détection de scans (logique pure dans okami.detection.scans).
-detector = ScanDetector()
+# Détecteurs de règles (logique pure dans okami.detection) : chacun
+# retourne [(src, dst, message), ...] — l'interface ne fait que afficher.
+detector = ScanDetector(RULES)          # scans SYN / FIN / NULL / XMAS
+recon = ReconDetector(RULES)            # scan UDP, ping sweep, ARP, port 0
+floods = FloodDetector(RULES)           # rafales par taux (paquets/s)
+desync = DesyncDetector(RULES)          # drapeaux impossibles, ACK spoilés
+RULE_DETECTORS = (detector, recon, floods, desync)
+
+# Score d'attaquant : corrèle toutes les alertes par IP (fenêtre longue).
+attacker_score = AttackerScore(RULES)
 
 # Détection IA : alertes émises par flux (une par flux, puis cooldown).
 _ml_alerted: dict[tuple[str, str, int], float] = {}
@@ -158,6 +174,7 @@ sg.theme("DarkGrey15")
 
 menu_def = [
     ["&File", ["&Open", "&Save::savekey", "---", "&Properties", "E&xit"]],
+    ["&Outils", ["&Top des sources suspectes::topatk"]],
     ["&Help", ["&À propos de Okami"]],
 ]
 
@@ -335,7 +352,7 @@ def _emit_alert(message, src_ip, dst_ip):
 
 
 def _purge_ml_alerts(now):
-    """Oublie les alertes IA trop vieilles (mémoire bornée)."""
+    """Oublie les alertes IA et le score trop vieux (mémoire bornée)."""
     global _purge_counter
     _purge_counter += 1
     if _purge_counter < PURGE_EVERY:
@@ -343,6 +360,7 @@ def _purge_ml_alerts(now):
     _purge_counter = 0
     for key in [k for k, ts in _ml_alerted.items() if now - ts > TIME_WINDOW]:
         del _ml_alerted[key]
+    attacker_score.purge(now)
 
 
 def pkt_process(pkt):
@@ -364,10 +382,14 @@ def pkt_process(pkt):
     _count_protocol(pkt)
     now = time.time()
 
-    # Détection de scans (logique pure, retourne les messages d'alerte).
+    # Détection par règles (logique pure, retourne les messages d'alerte).
     local_srcs = {_host_ip(active_iface)} if active_iface else ()
-    for src_ip, dst_ip, message in detector.feed(pkt, now, local_srcs):
-        _emit_alert(message, src_ip, dst_ip)
+    for rule_detector in RULE_DETECTORS:
+        for src_ip, dst_ip, message in rule_detector.feed(
+            pkt, now, local_srcs
+        ):
+            attacker_score.credit(src_ip, now)
+            _emit_alert(message, src_ip, dst_ip)
 
     # Intelligence artificielle : suivi du flux puis inférence périodique
     # (une fois tous les ml_check_packets paquets, jamais par paquet).
@@ -451,7 +473,9 @@ def start_capture(iface, bpf_filter):
     log_list.clear()
     ml_list.clear()
     proto_counts.update({"TCP": 0, "UDP": 0, "ICMP": 0, "Other": 0})
-    detector.reset()
+    for rule_detector in RULE_DETECTORS:
+        rule_detector.reset()
+    attacker_score.reset()
     _ml_alerted.clear()
     _ml_alert_count = 0
     _pkt_limit_warned = False
@@ -518,6 +542,29 @@ def pump_ui():
             apply_capture_ui(False)
 
 
+def _show_top_attackers():
+    """Popup : top des sources suspectes (score corrélé sur fenêtre longue)."""
+    now = time.time()
+    ranked = attacker_score.top(now)
+    if not ranked:
+        sg.popup(
+            "Aucune alerte créditée pour l'instant.\n"
+            f"Le score corréle les alertes sur {RULES.score_window:g} s.",
+            title="Top des sources suspectes",
+        )
+        return
+    lines = [
+        f"{rank}. {ip}  —  score {score} "
+        f"alerte(s) sur {RULES.score_window:g} s"
+        for rank, (ip, score) in enumerate(ranked, start=1)
+    ]
+    sg.popup_scrolled(
+        "\n".join(lines),
+        title=f"Top des sources suspectes ({len(ranked)})",
+        size=(60, min(len(ranked) + 2, 20)),
+    )
+
+
 def _status_text():
     kept = len(packets)
     state = "● Capture en cours" if sniffer.wanted else "○ En attente"
@@ -533,6 +580,9 @@ def _status_text():
             f"  |  IA : {ml.flows_count()} flux suivis"
             f" · {_ml_alert_count} détection(s)"
         )
+    top = attacker_score.top(time.time(), limit=1)
+    if top:
+        text += f"  |  ⚠ Top suspect : {top[0][0]} (score {top[0][1]})"
     return text
 
 
@@ -685,6 +735,9 @@ def main():
                 sg.popup_scrolled(
                     packet.show(dump=True), title="Packet Details", size=(80, 20)
                 )
+
+        elif event == "topatk":
+            _show_top_attackers()
 
         elif event == "À propos de Okami":
             sg.popup(
