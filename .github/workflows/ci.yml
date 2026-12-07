@@ -1,0 +1,38 @@
+# CI Ōkami : lint, typage et tests unitaires à chaque push / pull request.
+#
+# Seuls les tests de ``tests/`` tournent ici (logique pure, sans fenêtre ni
+# capture). Le script d'intégration ``test_okami.py`` a besoin d'une machine
+# Windows avec Npcap et d'un écran : il reste manuel.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  quality:
+    name: ruff + mypy + pytest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Installer les dépendances
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
+
+      - name: Ruff (lint)
+        run: ruff check .
+
+      - name: mypy (typage statique)
+        run: mypy
+
+      - name: pytest (tests unitaires sans fenêtre)
+        run: python -m pytest

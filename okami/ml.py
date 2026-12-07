@@ -15,9 +15,6 @@ les maps ci-dessous reproduisent exactement ces index (vérifiés contre
 Le ``StandardScaler`` utilisé à l'entraînement n'est pas conservé : c'est
 inutile pour un modèle en arbres, dont les points de découpe sont invariants
 par toute transformation affine croissante d'une feature.
-
-Note : le lot 5 de la ROADMAP prévoit de déplacer ce module dans le package
-``okami/`` — impossible aujourd'hui car ``okami.py`` porte le même nom.
 """
 from __future__ import annotations
 
@@ -28,7 +25,7 @@ import joblib
 import numpy as np
 import scapy.all as scp
 
-import config
+from . import config
 
 # ---------------------------------------------------------------------------
 # Modèle
@@ -52,7 +49,7 @@ except Exception as exc:  # xgboost absent, fichier manquant, pickle corrompu
 # LabelEncoder : attack=0, normal=1. On retrouve la colonne de probabilité
 # correspondante dans predict_proba.
 ATTACK_INDEX = 0
-if available:
+if available and _model is not None and _label_encoder is not None:
     try:
         attack_value = _label_encoder.transform(["attack"])[0]
         columns = list(_model.classes_)
@@ -202,7 +199,7 @@ def features_for(f, now=None):
     ]
     classes = [flag_class(fl) for _, fl in recent]
     srv = [
-        (t, fl, c) for (t, fl), c in zip(recent, classes)
+        (t, fl, c) for (t, fl), c in zip(recent, classes, strict=False)
         if fl.service_port == f.service_port
     ]
 
@@ -368,7 +365,7 @@ def infer(threshold=None):
     probas = _model.predict_proba(np.asarray(rows, dtype=float))[:, ATTACK_INDEX]
 
     detections = []
-    for f, proba in zip(flows, probas):
+    for f, proba in zip(flows, probas, strict=False):
         proba = float(proba)
         if proba >= threshold and not f.alerted:
             f.alerted = True

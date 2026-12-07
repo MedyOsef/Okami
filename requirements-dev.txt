@@ -1,0 +1,8 @@
+# ---------------------------------------------------------------------------
+# Okami — dépendances de développement (tests, lint, typage)
+# Installées avec :  pip install -r requirements-dev.txt
+# ---------------------------------------------------------------------------
+
+pytest==9.2.0      # tests unitaires (dossier tests/, sans fenêtre)
+ruff==0.17.6       # lint + organisation des imports
+mypy==2.4.1        # typage statique du package okami/

@@ -1,0 +1,712 @@
+"""
+Interface graphique d'Ōkami et orchestration (FreeSimpleGUI + Matplotlib).
+
+Ce module est le seul à ouvrir une fenêtre : la logique métier vit dans
+``okami.core`` (stockage, capture), ``okami.detection`` (règles) et
+``okami.ml`` (inférence) — importables et testables sans interface.
+
+Règle d'or : la thread de capture ne touche jamais directement à l'interface
+Tk (non thread-safe). Elle dépose ses messages dans ``ui_queue`` ; seule la
+boucle d'événements principale les applique via ``pump_ui()`` /
+``refresh_display()``.
+"""
+import platform
+import queue
+import socket
+import time
+from collections import deque
+from datetime import datetime
+
+# FreeSimpleGUI est le fork gratuit (LGPL) de PySimpleGUI. La version
+# PySimpleGUI 5 installée ici refuse de démarrer : licence expirée.
+import FreeSimpleGUI as sg
+import matplotlib.animation as animation
+import matplotlib.pyplot as plt
+import psutil
+import scapy.all as scp
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+from PIL import Image
+from scapy.arch import get_if_list
+
+from .. import config, ml
+from ..alerting import discord as alerts
+from ..core import PacketStore, Sniffer
+from ..detection import ScanDetector
+
+logger = config.setup_logging()
+
+# ---------------------------------------------------------------------------
+# Limites : l'application doit rester stable sur des captures longues.
+# ---------------------------------------------------------------------------
+MAX_PACKETS = 20_000   # paquets conservés en mémoire (export .pcap)
+MAX_VISIBLE = 500      # lignes affichées dans la liste « ALL PACKETS »
+MAX_ALERTS = 500       # alertes affichées
+MAX_LOGS = 500         # entrées affichées dans la zone de logs
+MAX_ML = 500           # détections IA affichées dans le panneau dédié
+UI_REFRESH_MS = 250    # cadence de rafraîchissement de l'interface
+SNIFF_TIMEOUT = 1      # s : permet d'arrêter la capture sans attendre un paquet
+MAX_SNIFF_ERRORS = 5   # erreurs consécutives avant abandon
+
+# Fenêtres partagées avec les modules de détection (source unique : ScanDetector).
+TIME_WINDOW = ScanDetector.TIME_WINDOW
+PURGE_EVERY = ScanDetector.PURGE_EVERY
+
+# ---------------------------------------------------------------------------
+# État partagé
+# ---------------------------------------------------------------------------
+# Écrit par la thread de capture, lu par l'interface (verrou interne).
+packets = PacketStore(MAX_PACKETS)
+# copie affichée dans la listbox : (uid, ligne, paquet)
+visible_packets: list[tuple[int, str, object]] = []
+
+# Écrit et lu PAR L'INTERFACE UNIQUEMENT (aucun verrou nécessaire).
+log_list: deque[str] = deque(maxlen=MAX_LOGS)
+alert_list: deque[str] = deque(maxlen=MAX_ALERTS)
+ml_list: deque[str] = deque(maxlen=MAX_ML)  # détections IA (panneau « MENACES IA »)
+_logs_dirty = False
+_alerts_dirty = False
+_ml_dirty = False
+
+# Messages produits par la thread de capture -> appliqués par l'interface.
+ui_queue: "queue.Queue[tuple]" = queue.Queue()
+
+# Compteurs de protocoles : mis à jour à l'arrivée, lus par le graphe (O(1)).
+proto_counts = {"TCP": 0, "UDP": 0, "ICMP": 0, "Other": 0}
+
+# Détection de scans (logique pure dans okami.detection.scans).
+detector = ScanDetector()
+
+# Détection IA : alertes émises par flux (une par flux, puis cooldown).
+_ml_alerted: dict[tuple[str, str, int], float] = {}
+_ml_alert_count = 0
+_purge_counter = 0
+_packet_uid = 0
+_pkt_limit_warned = False
+active_iface: str | None = None
+
+# Cache de l'adresse IP locale : on n'interroge psutil qu'une fois par iface.
+_host_ip_cache: dict[str, str | None] = {}
+
+
+# ---------------------------------------------------------------------------
+# Utilitaires
+# ---------------------------------------------------------------------------
+def resize_image(image_path, new_width, new_height):
+    """Redimensionne le logo et renvoie le chemin du fichier produit."""
+    image = Image.open(image_path)
+    image = image.resize((new_width, new_height))
+    image.save(str(config.BASE_DIR / "resized_image.png"))
+    return str(config.BASE_DIR / "resized_image.png")
+
+
+def get_host_ip(interface):
+    """Adresse IPv4 d'une interface, ou ``None`` si elle n'en a pas."""
+    for address in psutil.net_if_addrs().get(interface, []):
+        if address.family == socket.AF_INET:
+            return address.address
+    return None
+
+
+def _host_ip(interface):
+    """Version mise en cache de :func:`get_host_ip`."""
+    if interface not in _host_ip_cache:
+        _host_ip_cache[interface] = get_host_ip(interface)
+    return _host_ip_cache[interface]
+
+
+def add_log(message):
+    """Journalise et transmet le message à l'interface. Thread-safe."""
+    logger.info(message)
+    ui_queue.put(("log", f"{datetime.now():%Y-%m-%d %H:%M:%S} - {message}"))
+
+
+# ---------------------------------------------------------------------------
+# Interfaces réseau et interface graphique
+# ---------------------------------------------------------------------------
+if platform.system() == "Windows":
+    import scapy.arch.windows as scpwinarch
+
+    ifaces = [
+        str(x["name"])
+        for x in scpwinarch.get_windows_if_list()
+        if len(str(x["name"])) <= 26
+    ]
+else:
+    ifaces = get_if_list()
+
+if not ifaces:
+    sg.popup_error(
+        "Aucune interface réseau détectée.\n"
+        "Relancez Ōkami en administrateur et vérifiez "
+        "l'installation de Npcap/libpcap.",
+        title="Ōkami",
+    )
+    raise SystemExit(1)
+
+# Interface par défaut : celle de okami.conf si elle existe, sinon la première.
+capiface = config.interface if config.interface in ifaces else ifaces[0]
+
+# Logo (chemins absolus : l'application fonctionne quel que soit le dossier
+# depuis lequel elle est lancée).
+logo_source = config.BASE_DIR / "assets" / "logo-7.png"
+if logo_source.exists():
+    logo_file = resize_image(logo_source, 110, 110)
+else:
+    logo_file = ""
+
+sg.theme("DarkGrey15")
+
+menu_def = [
+    ["&File", ["&Open", "&Save::savekey", "---", "&Properties", "E&xit"]],
+    ["&Help", ["&À propos de Okami"]],
+]
+
+logo_element = (
+    sg.Image(filename=logo_file, pad=((70, 0), 0))
+    if logo_file
+    else sg.Text("", pad=((70, 0), 0))
+)
+
+layout = [
+    [sg.Menu(menu_def)],
+    [
+        sg.Text("Interface:", font=("Helvetica Bold", 10)),
+        sg.Combo(
+            values=ifaces,
+            readonly=True,
+            key="-COMBO-",
+            enable_events=True,
+            default_value=capiface,
+            text_color="#f3f3f3",
+        ),
+        sg.Text("BPF Filters:", pad=((20, 0), 0)),
+        sg.Input(
+            key="-FILTERED-",
+            size=(70, 10),
+            font=("Helvetica", 13),
+            default_text="",
+            text_color="#f3f3f3",
+        ),
+        sg.Button(
+            "Apply",
+            key="-apply-",
+            button_color=("#f3f3f3", "#0a85d9"),
+            size=(10, None),
+            font=("Helvetica Bold", 11),
+        ),
+        logo_element,
+    ],
+    [
+        sg.Button("Start Capture", key="-startcap-", button_color=("#f3f3f3", "#0a85d9")),
+        sg.Button("Stop Capture", key="-stopcap-", disabled=True),
+        sg.Button("Save Capture", key="-savepcap-", disabled=True),
+    ],
+    [
+        sg.Text("ALL PACKETS", font=("Helvetica Bold", 14), size=(52, None), justification="left"),
+        sg.Text(
+            "ALERT PACKETS",
+            font=("Helvetica Bold", 14),
+            pad=((237, 0), 0),
+            size=(70, None),
+            justification="left",
+        ),
+    ],
+    [
+        sg.Listbox(
+            key="-pktsall-",
+            size=(88, 20),
+            font=("Helvetica", 12),
+            values=[],
+            enable_events=True,
+            text_color="#0a85d9",
+        ),
+        sg.Listbox(
+            key="-alerts-",
+            size=(80, 20),
+            font=("Helvetica", 12),
+            values=[],
+            enable_events=True,
+            text_color="red",
+        ),
+    ],
+    [
+        sg.Canvas(key="-CANVAS-"),
+        sg.Column(
+            [
+                [sg.Text("LOGS", font=("Helvetica Bold", 14))],
+                [
+                    sg.Listbox(
+                        key="-logs-",
+                        size=(66, 29),
+                        font=("Helvetica", 9),
+                        values=[],
+                        enable_events=True,
+                        text_color="white",
+                    )
+                ],
+            ]
+        ),
+        sg.Column(
+            [
+                [
+                    sg.Text(
+                        "MENACES IA (XGBoost)",
+                        font=("Helvetica Bold", 14),
+                        text_color="#ff9900",
+                    )
+                ],
+                [
+                    sg.Listbox(
+                        key="-ml-",
+                        size=(46, 29),
+                        font=("Helvetica", 9),
+                        values=[],
+                        enable_events=True,
+                        text_color="#ff9900",
+                    )
+                ],
+            ],
+            pad=((10, 0), (0, 0)),
+        ),
+    ],
+    [
+        sg.Text(
+            "Prêt.",
+            key="-STATUS-",
+            font=("Helvetica", 10),
+            text_color="#f3f3f3",
+            expand_x=True,
+        )
+    ],
+]
+
+window = sg.Window(
+    "Ōkami",
+    layout,
+    icon=str(config.BASE_DIR / "assets" / "logo.ico"),
+    finalize=True,
+    location=(0, 0),
+)
+window.TKroot.geometry("1480x950")
+
+add_log(f"Okami démarré — journal : {config.log_dir}")
+if config.webhook_url:
+    add_log(f"Alertes Discord activées (webhook via {config.webhook_source}).")
+else:
+    add_log(
+        "Aucun webhook configuré (OKAMI_WEBHOOK_URL ou okami.conf) : "
+        "alertes locales uniquement."
+    )
+if ml.enabled:
+    _ml_mode = (
+        "alertes Discord actives" if config.ml_alert
+        else "mode observation (affichage uniquement)"
+    )
+    add_log(
+        f"IA XGBoost prête : seuil {config.ml_threshold:.2f}, "
+        f"inférence tous les {config.ml_check_packets} paquets, {_ml_mode}."
+    )
+else:
+    add_log(
+        "IA indisponible : "
+        + (ml.unavailable_reason or "désactivée dans okami.conf ([ML]).")
+    )
+
+
+# ---------------------------------------------------------------------------
+# Traitement des paquets (exécuté dans la thread de capture)
+# ---------------------------------------------------------------------------
+def _count_protocol(pkt):
+    if pkt.haslayer(scp.TCP):
+        proto_counts["TCP"] += 1
+    elif pkt.haslayer(scp.UDP):
+        proto_counts["UDP"] += 1
+    elif pkt.haslayer(scp.ICMP):
+        proto_counts["ICMP"] += 1
+    else:
+        proto_counts["Other"] += 1
+
+
+def _emit_alert(message, src_ip, dst_ip):
+    """Affiche une alerte de règle et la transmet à Discord (sans bloquer)."""
+    ui_queue.put(("alert", message))
+    add_log(message)
+    alerts.send_message(src_ip, dst_ip)
+
+
+def _purge_ml_alerts(now):
+    """Oublie les alertes IA trop vieilles (mémoire bornée)."""
+    global _purge_counter
+    _purge_counter += 1
+    if _purge_counter < PURGE_EVERY:
+        return
+    _purge_counter = 0
+    for key in [k for k, ts in _ml_alerted.items() if now - ts > TIME_WINDOW]:
+        del _ml_alerted[key]
+
+
+def pkt_process(pkt):
+    """Callback Scapy : range le paquet et lance les détections."""
+    global _packet_uid, _pkt_limit_warned
+
+    _packet_uid += 1
+    summary = pkt.summary()
+    line = f"[{_packet_uid:06d}] {summary} - {datetime.now():%d/%m/%Y %H:%M:%S}"
+
+    if packets.append(_packet_uid, line, pkt) and not _pkt_limit_warned:
+        _pkt_limit_warned = True
+        ui_queue.put(
+            ("log", f"{datetime.now():%Y-%m-%d %H:%M:%S} - "
+                    f"Limite de {MAX_PACKETS} paquets atteinte : "
+                    "les plus anciens sont écartés (l'export .pcap sera tronqué).")
+        )
+
+    _count_protocol(pkt)
+    now = time.time()
+
+    # Détection de scans (logique pure, retourne les messages d'alerte).
+    local_srcs = {_host_ip(active_iface)} if active_iface else ()
+    for src_ip, dst_ip, message in detector.feed(pkt, now, local_srcs):
+        _emit_alert(message, src_ip, dst_ip)
+
+    # Intelligence artificielle : suivi du flux puis inférence périodique
+    # (une fois tous les ml_check_packets paquets, jamais par paquet).
+    if ml.enabled:
+        ml.observe(pkt)
+        if ml.due():
+            for detection in ml.infer():
+                _handle_ml_detection(detection)
+
+    _purge_ml_alerts(now)
+
+
+def _handle_ml_detection(detection):
+    """Affiche et journalise une détection IA (Discord si ml_alert=true).
+
+    Appelé depuis la thread de capture : tout passe par ``ui_queue``.
+    """
+    global _ml_alert_count
+
+    src_ip, dst_ip = detection["src"], detection["dst"]
+    if src_ip == _host_ip(active_iface):
+        return  # notre propre trafic n'est pas une menace
+
+    now = time.time()
+    key = (src_ip, dst_ip, detection["dport"])
+    last = _ml_alerted.get(key)
+    if last is not None and now - last < TIME_WINDOW:
+        return  # flux déjà signalé récemment
+    _ml_alerted[key] = now
+    _ml_alert_count += 1
+
+    message = (
+        f"[IA] {detection['label']} ({detection['proba']:.0%}) — "
+        f"{src_ip} → {dst_ip}:{detection['dport']} "
+        f"({detection['service']}, {detection['pkts']} paquets)"
+    )
+    ui_queue.put(("ml", message))
+    add_log(message)
+    if config.ml_alert:
+        alerts.send_message(src_ip, dst_ip, kind="ml", details=detection)
+    else:
+        logger.info("Mode observation IA : détection non envoyée sur Discord.")
+
+
+# ---------------------------------------------------------------------------
+# Capture de paquets (thread unique, gérée par okami.core.capture)
+# ---------------------------------------------------------------------------
+def _on_sniff_error(reason, iface):
+    """Message d'erreur de capture, avec un conseil selon la cause."""
+    lowered = reason.lower()
+    hint = ""
+    if "adapter" in lowered or "permission" in lowered or "denied" in lowered:
+        hint = (
+            " → relancez Ōkami en administrateur "
+            "(Npcap/libpcap l'exige) et vérifiez son installation."
+        )
+    add_log(f"Erreur de capture sur « {iface} » : {reason}{hint}")
+
+
+def _on_sniff_stopped():
+    """La capture s'est arrêtée d'elle-même (trop d'erreurs) : on resynchronise."""
+    add_log("Capture interrompue : trop d'erreurs consécutives.")
+    ui_queue.put(("stopped", None))
+
+
+sniffer = Sniffer(
+    on_packet=pkt_process,
+    on_error=_on_sniff_error,
+    on_stopped=_on_sniff_stopped,
+    timeout=SNIFF_TIMEOUT,
+    max_errors=MAX_SNIFF_ERRORS,
+)
+
+
+def start_capture(iface, bpf_filter):
+    """Remet l'état à zéro et démarre la capture sur l'interface donnée."""
+    global active_iface, _pkt_limit_warned, _purge_counter, _ml_alert_count
+
+    packets.clear()
+    alert_list.clear()
+    log_list.clear()
+    ml_list.clear()
+    proto_counts.update({"TCP": 0, "UDP": 0, "ICMP": 0, "Other": 0})
+    detector.reset()
+    _ml_alerted.clear()
+    _ml_alert_count = 0
+    _pkt_limit_warned = False
+    _purge_counter = 0
+    ml.reset()
+    active_iface = iface
+
+    sniffer.start(iface, bpf_filter)
+    add_log(
+        f"Capture démarrée sur « {iface} »"
+        + (f" (filtre BPF : {bpf_filter})" if bpf_filter else "")
+    )
+
+
+def stop_capture():
+    """Demande l'arrêt de la capture (retour immédiat, pas de blocage)."""
+    if not sniffer.wanted:
+        return
+    sniffer.stop()
+    add_log("Capture arrêtée.")
+
+
+# ---------------------------------------------------------------------------
+# Interface : application des messages et rafraîchissement
+# ---------------------------------------------------------------------------
+def apply_capture_ui(active):
+    """Passe l'interface en mode capture (True) ou arrêt (False)."""
+    window["-startcap-"].update(
+        button_color=("#f3f3f3", "#606060" if active else "#2e4499"),
+        disabled=active,
+    )
+    window["-stopcap-"].update(
+        button_color=("#f3f3f3", "#d60000" if active else "#606060"),
+        disabled=not active,
+    )
+    window["-savepcap-"].update(disabled=active)
+    window["-COMBO-"].update(disabled=active)
+    window["-FILTERED-"].update(disabled=active)
+    window["-apply-"].update(disabled=active)
+
+
+def pump_ui():
+    """Applique à l'interface les messages produits par la thread de capture."""
+    global _logs_dirty, _alerts_dirty, _ml_dirty
+
+    while True:
+        try:
+            kind, payload = ui_queue.get_nowait()
+        except queue.Empty:
+            return
+
+        if kind == "log":
+            log_list.append(payload)
+            _logs_dirty = True
+        elif kind == "alert":
+            alert_list.append(payload)
+            _alerts_dirty = True
+        elif kind == "ml":
+            ml_list.append(payload)
+            _ml_dirty = True
+        elif kind == "stopped":
+            # La capture s'est arrêtée d'elle-même (erreur) : on resynchronise.
+            sniffer.stop()
+            apply_capture_ui(False)
+
+
+def _status_text():
+    kept = len(packets)
+    state = "● Capture en cours" if sniffer.wanted else "○ En attente"
+    text = (
+        f"{state}  |  Interface : {active_iface or capiface}  |  "
+        f"Paquets : {packets.total} capturés / {kept} conservés "
+        f"(limite {MAX_PACKETS})"
+    )
+    if kept >= MAX_PACKETS:
+        text += "  |  ⚠ mémoire saturée : les plus anciens paquets sont écartés"
+    if ml.enabled:
+        text += (
+            f"  |  IA : {ml.flows_count()} flux suivis"
+            f" · {_ml_alert_count} détection(s)"
+        )
+    return text
+
+
+_seen_version = -1
+
+
+def refresh_display():
+    """Met à jour les listes et la barre d'état (uniquement si nécessaire)."""
+    global _logs_dirty, _alerts_dirty, _ml_dirty, visible_packets, _seen_version
+
+    # Paquets : reconstruit la liste seulement quand un paquet est arrivé.
+    changed = packets.version != _seen_version
+    if changed:
+        _seen_version = packets.version
+        visible_packets = packets.snapshot(MAX_VISIBLE)
+
+    if changed:
+        window["-pktsall-"].update(
+            values=[line for _, line, _ in visible_packets],
+            scroll_to_index=len(visible_packets) - 1,
+        )
+
+    if _alerts_dirty:
+        _alerts_dirty = False
+        window["-alerts-"].update(
+            values=list(alert_list), scroll_to_index=len(alert_list) - 1
+        )
+
+    if _logs_dirty:
+        _logs_dirty = False
+        window["-logs-"].update(
+            values=list(log_list), scroll_to_index=len(log_list) - 1
+        )
+
+    if _ml_dirty:
+        _ml_dirty = False
+        window["-ml-"].update(
+            values=list(ml_list), scroll_to_index=len(ml_list) - 1
+        )
+
+    window["-STATUS-"].update(_status_text())
+
+
+# ---------------------------------------------------------------------------
+# Graphique temps réel
+# ---------------------------------------------------------------------------
+def update_graph(i):
+    """Recalcul du diagramme en barres (lecture O(1) des compteurs)."""
+    plt.cla()
+    plt.bar(proto_counts.keys(), proto_counts.values(),
+            color=["blue", "green", "red", "purple"])
+    plt.title("Packet Distribution by Protocol", color="white")
+    plt.xlabel("Protocol", color="white")
+    plt.ylabel("Number of Packets", color="white")
+
+
+fig, ax = plt.subplots()
+fig.patch.set_facecolor("#282828")
+ax.set_facecolor("#1e1e1e")
+ax.tick_params(axis="x", colors="white")
+ax.tick_params(axis="y", colors="white")
+ani = animation.FuncAnimation(
+    fig, update_graph, interval=1000, cache_frame_data=False
+)
+
+
+def draw_figure(canvas, figure):
+    figure_canvas_agg = FigureCanvasTkAgg(figure, canvas)
+    figure_canvas_agg.draw()
+    figure_canvas_agg.get_tk_widget().pack(side="top", fill="both", expand=1)
+    return figure_canvas_agg
+
+
+draw_figure(window["-CANVAS-"].TKCanvas, fig)
+
+
+# ---------------------------------------------------------------------------
+# Boucle principale : une seule boucle, aucun blocage imbriqué
+# ---------------------------------------------------------------------------
+def main():
+    """Boucle d'événements de l'application."""
+    global capiface
+
+    while True:
+        event, values = window.read(timeout=UI_REFRESH_MS)
+
+        if event in (sg.WIN_CLOSED, "Exit"):
+            break
+
+        if event == "-COMBO-":
+            capiface = values["-COMBO-"]
+
+        elif event == "-apply-":
+            bpf = values["-FILTERED-"]
+            add_log(
+                "Filtre BPF enregistré"
+                + (f" : {bpf}" if bpf else " (aucun)")
+                + (" — appliqué au prochain démarrage." if sniffer.wanted else ".")
+            )
+
+        elif event == "-startcap-":
+            apply_capture_ui(True)
+            start_capture(capiface, values["-FILTERED-"])
+
+        elif event == "-stopcap-":
+            apply_capture_ui(False)
+            stop_capture()
+
+        elif event == "-savepcap-":
+            to_save = [pkt for _, _, pkt in packets.snapshot()]
+            if not to_save:
+                sg.popup("Sauvegarde impossible,\naucun paquet disponible", title="OK")
+            else:
+                default_path = str(
+                    config.pcap_dir
+                    / f"Okami-capture_{datetime.now():%d-%m-%Y_%H-%M-%S}.pcap"
+                )
+                file_path = sg.popup_get_file(
+                    "Save as",
+                    save_as=True,
+                    no_window=True,
+                    default_path=default_path,
+                    default_extension=".pcap",
+                )
+                if file_path:
+                    try:
+                        scp.wrpcap(file_path, to_save)
+                        add_log(
+                            f"Capture sauvegardée : {file_path} ({len(to_save)} paquets)"
+                        )
+                        if len(to_save) < packets.total:
+                            add_log(
+                                f"Attention : {packets.total - len(to_save)} paquets "
+                                "antérieurs à la limite mémoire non inclus."
+                            )
+                    except Exception as exc:
+                        sg.popup_error(
+                            f"Échec de la sauvegarde :\n{exc}", title="Ōkami"
+                        )
+                        add_log(f"Échec de sauvegarde : {exc}")
+
+        elif event == "-pktsall-" and values["-pktsall-"]:
+            selected = values["-pktsall-"][0]
+            packet = next(
+                (pkt for _, line, pkt in visible_packets if line == selected), None
+            )
+            if packet is None:
+                add_log("Paquet expiré (liste rafraîchie) : détail indisponible.")
+            else:
+                sg.popup_scrolled(
+                    packet.show(dump=True), title="Packet Details", size=(80, 20)
+                )
+
+        elif event == "À propos de Okami":
+            sg.popup(
+                "Ōkami — IDS assisté par intelligence artificielle\n\n"
+                f"Configuration : {config.CONFIG_FILE}\n"
+                f"Journal       : {config.log_dir}\n"
+                f"Sauvegardes   : {config.pcap_dir}\n"
+                f"Administrateur: {config.admin_name or '-'}",
+                title="À propos de Ōkami",
+            )
+
+        # Chaque itération : on applique les messages reçus puis on rafraîchit.
+        pump_ui()
+        refresh_display()
+
+    stop_capture()
+    try:
+        ani.event_source.stop()
+    except Exception:
+        pass
+    window.close()
+
+
+if __name__ == "__main__":
+    main()

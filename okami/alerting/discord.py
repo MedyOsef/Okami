@@ -5,8 +5,8 @@ L'envoi se fait dans une thread dédiée, avec un délai maximum d'attente :
 la capture de paquets n'est jamais bloquée par l'accès réseau, même si
 Discord est lent ou indisponible.
 
-L'URL du webhook est lue depuis ``okami.conf`` (section ``[General]``) via
-le module ``config`` — elle n'est plus codée en dur ici.
+L'URL du webhook est lue via le module ``okami.config`` — variable
+d'environnement ``OKAMI_WEBHOOK_URL`` d'abord, puis ``okami.conf``.
 """
 import locale
 import platform
@@ -17,7 +17,7 @@ from datetime import datetime
 
 from discord_webhook import DiscordEmbed, DiscordWebhook
 
-import config
+from .. import config
 
 logger = config.setup_logging()
 

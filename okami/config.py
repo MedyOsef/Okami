@@ -15,7 +15,9 @@ import platform
 from datetime import date
 from pathlib import Path
 
-BASE_DIR = Path(__file__).resolve().parent
+# Racine du projet : ce module vit dans okami/, d'où le « parent.parent »
+# (le reste du code (conf, modèle, assets) se trouve à la racine).
+BASE_DIR = Path(__file__).resolve().parent.parent
 CONFIG_FILE = BASE_DIR / "okami.conf"
 IS_WINDOWS = platform.system() == "Windows"
 

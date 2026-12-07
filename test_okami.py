@@ -4,9 +4,11 @@ Tests d'intégration d'Ōkami.
 Exécuter avec :   python test_okami.py
 
 Ici on teste le cœur de l'application (capture, détection, file de messages,
-rafraîchissement de l'interface) en important ``okami`` sans lancer sa boucle
-d'événements — c'est pour ça que la boucle est protégée par
+rafraîchissement de l'interface) en important ``okami.ui.app`` sans lancer sa
+boucle d'événements — c'est pour ça que la boucle est protégée par
 ``if __name__ == "__main__"``.
+
+Les tests unitaires (sans fenêtre) sont dans ``tests/`` : python -m pytest
 """
 import sys
 import time
@@ -16,14 +18,14 @@ import time
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-from scapy.all import ICMP, IP, Raw, TCP, UDP
+from scapy.all import ICMP, IP, TCP, UDP, Raw
 
-import config
+from okami import config
 
 # Aucune alerte Discord pendant les tests (le webhook réel reste en config).
 config.webhook_url = ""
 
-import okami  # noqa: E402  (l'import crée la fenêtre, d'où l'ordre)
+from okami.ui import app as okami  # noqa: E402  (l'import crée la fenêtre, d'où l'ordre)
 
 
 def _packet(src, dst="192.168.1.10", flags=None, proto="tcp"):
@@ -53,16 +55,15 @@ def main():
 
     print("\n1. Démarrage de la capture réelle")
     okami.start_capture("Ethernet", "")
-    check("capture_demandee", okami.capture_wanted is True)
-    check("thread_sniffer_vivante",
-          okami.capture_thread is not None and okami.capture_thread.is_alive())
+    check("capture_demandee", okami.sniffer.wanted is True)
+    check("thread_sniffer_vivante", okami.sniffer.alive)
 
-    total_before = okami.packets_total
+    total_before = okami.packets.total
     time.sleep(3)
     print(f"     paquets réels observés en 3 s sur 'Ethernet' : "
-          f"{okami.packets_total - total_before}")
+          f"{okami.packets.total - total_before}")
     check("thread_toujours_vivante_apres_3s",
-          okami.capture_thread.is_alive() and okami.capture_wanted)
+          okami.sniffer.alive and okami.sniffer.wanted)
 
     print("\n2. Traitement des paquets (paquets synthétiques)")
     src_syn = "203.0.113.7"    # TEST-NET-3 : ne peut pas être notre IP locale
@@ -71,8 +72,9 @@ def main():
     check("compteur_tcp", okami.proto_counts["TCP"] == 20, okami.proto_counts["TCP"])
     check("paquets_stockes", len(okami.packets) >= 20, len(okami.packets))
     check("uid_unique",
-          len({uid for uid, _, _ in okami.packets}) == len(okami.packets))
-    check("version_incremente", okami.packets_version > 0, okami.packets_version)
+          len({uid for uid, _, _ in okami.packets.snapshot()})
+          == len(okami.packets))
+    check("version_incremente", okami.packets.version > 0, okami.packets.version)
 
     print("\n3. Détection des 4 types de scan (1 IP par type, seuil respecté)")
 
@@ -115,7 +117,7 @@ def main():
     check("listbox_paquets_remplie", shown > 0, shown)
 
     print("\n5. Limitation mémoire : la liste affichée est bornée")
-    for i in range(okami.MAX_VISIBLE + 50):
+    for _ in range(okami.MAX_VISIBLE + 50):
         okami.pkt_process(_packet("198.51.100.1", flags="S"))
     _pump()
     check("visuel_borne_a_MAX_VISIBLE",
@@ -126,17 +128,17 @@ def main():
 
     print("\n6. Arrêt puis redémarrage (remise à zéro de l'état)")
     okami.stop_capture()
-    check("capture_arretee", okami.capture_wanted is False)
+    check("capture_arretee", okami.sniffer.wanted is False)
     okami.start_capture("Ethernet", "")
     check("paquets_vides_au_restart", len(okami.packets) == 0, len(okami.packets))
     check("compteurs_vides_au_restart",
           sum(okami.proto_counts.values()) == 0, okami.proto_counts)
     check("alertes_vides_au_restart", len(okami.alert_list) == 0)
     okami.stop_capture()
-    check("arret_final", okami.capture_wanted is False)
+    check("arret_final", okami.sniffer.wanted is False)
 
     print("\n7. Intelligence artificielle (XGBoost)")
-    import ml
+    from okami import ml
 
     # On repart d'un état propre : les sections précédentes ont alimenté
     # le suivi de flux via pkt_process.

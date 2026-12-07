@@ -115,16 +115,25 @@ paquets → suivi de flux (5-tuple) → 15 features NSL-KDD → XGBoost → (lab
 
 ---
 
-### Lot 5 — Architecture et qualité
+### Lot 5 — Architecture et qualité ✅ *(fait le 07/12/2026)*
 
-- Découper en package : `okami/core` (capture, état), `okami/detection`
-  (règles), `okami/ml`, `okami/ui` (PySimpleGUI), `okami/alerting`.
-- La logique métier devient importable **sans ouvrir de fenêtre** → `pytest`.
-- Tests ciblés : détection SYN/FIN/NULL/XMAS sur paquets synthétiques,
-  bornage mémoire, lecture de config, extraction de features.
-- CI GitHub Actions : `ruff` + `mypy` + `pytest`.
-- Supprimer les fichiers morts (D4) et enrichir le README
-  (installation, captures d'écran, GIF de démonstration).
+- ✅ Découpé en package : `okami/core` (capture, état), `okami/detection`
+  (règles), `okami/ml`, `okami/ui` (FreeSimpleGUI), `okami/alerting` —
+  `okami.py` réduit à un lanceur de 20 lignes. *(`okami/ml.py` au lieu de
+  `okami/ml/` : un sous-module suffit.)*
+- ✅ La logique métier est importable **sans ouvrir de fenêtre** → `pytest`
+  (`tests/`, 35 tests, 5 s).
+- ✅ Tests ciblés : détection SYN/FIN/NULL/XMAS sur paquets synthétiques,
+  bornage mémoire (`PacketStore`, `MAX_FLOWS`), lecture de config,
+  extraction des 15 features et inférence.
+- ✅ CI GitHub Actions (`.github/workflows/ci.yml`) : `ruff` + `mypy` +
+  `pytest` à chaque push/PR. Outillage local : `pyproject.toml`,
+  `requirements-dev.txt`.
+- ✅ Fichiers morts (D4) : `xgboost_model.py` supprimé (rien ne l'importait,
+  `okami/ml.py` charge les pickles lui-même).
+- ✅ README réécrit : installation (Npcap, venv, config), capture d'écran
+  (`docs/screenshot.png`), architecture, tests, CI, avertissement IA.
+- ⬜ Reste : GIF de démonstration (nécessite un enregistrement d'écran).
 
 ---
 
@@ -185,7 +194,7 @@ paquets → suivi de flux (5-tuple) → 15 features NSL-KDD → XGBoost → (lab
 |---|---|---|
 | ✅ 1 | **4 — Sécurité** | Fait le 07/12/2026 |
 | ✅ 2 | **3 — IA** | Fait le 07/12/2026 (reste : évaluation KDDTest+) |
-| 🟠 3 | **5 — Architecture + tests** | Détecte les régressions avant d'aller loin |
+| ✅ 3 | **5 — Architecture + tests** | Fait le 07/12/2026 |
 | 🟠 4 | **6 — Détection élargie** | Couverture réelle d'un IDS |
 | 🟡 5 | **7 — Persistance / rapports** | Utile en usage réel |
 | 🟡 6 | **8 — Performances** | Nécessaire si trafic élevé |

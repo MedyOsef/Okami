@@ -1,0 +1,48 @@
+# ---------------------------------------------------------------------------
+# Configuration des outils de développement du projet Ōkami
+#   pytest : tests unitaires (sans fenêtre)  -> python -m pytest
+#   ruff   : lint et format                  -> python -m ruff check .
+#   mypy   : typage statique                 -> python -m mypy okami
+# ---------------------------------------------------------------------------
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+# Le script d'intégration ouvre une fenêtre et capture du trafic réel :
+# il s'exécute séparément (python test_okami.py), pas sous pytest.
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["nsl-kdd", ".venv"]
+
+[tool.ruff.lint]
+select = [
+    "E",   # erreurs de syntaxe / indentation (PEP 8)
+    "F",   # variables inutilisées, imports morts
+    "I",   # ordre des imports
+    "W",   # avertissements stylistiques
+    "UP",  # évolutions Python recommandées
+    "B",   # pièges courants (bugbear)
+    "C4",  # compréhensions simplifiables
+]
+ignore = [
+    "B008",   # appels dans les défauts d'argument : courant avec FreeSimpleGUI
+    "E501",   # lignes longues : le formatteur n'est pas imposé au dépôt
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Les imports différés (config avant l'UI) sont volontaires.
+"test_okami.py" = ["E402"]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["okami"]
+ignore_missing_imports = true     # scapy / FreeSimpleGUI sans stubs
+warn_unused_configs = true
+show_error_codes = true
+# Le code existant n'est pas annoté partout : on ne vérifie que les
+# fonctions déjà typées, sans exiger d'annotations partout.
+disallow_untyped_defs = false
+check_untyped_defs = false
