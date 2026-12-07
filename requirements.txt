@@ -7,7 +7,6 @@
 FreeSimpleGUI==5.3.0.post1  # fork gratuit (LGPL) de PySimpleGUI
                             # PySimpleGUI 5 est sous licence commerciale et
                             # bloque au démarrage si la clé est expirée
-customtkinter==5.2.2        # utilisé par test3.py (prototype)
 
 # Capture et analyse réseau
 scapy==2.6.0rc1             # NOTE : release candidate, passer en 2.6.0 stable
@@ -26,5 +25,6 @@ requests==2.32.3
 joblib==1.4.2
 numpy==2.1.0
 scikit-learn==1.5.1         # nécessaire pour label_encoder.pkl
-xgboost>=2.0                # MANQUANT dans le venv actuel : sans lui,
-                            # joblib.load("model/xgboost_model.pkl") échoue
+xgboost>=2.0                # nécessaire pour model/xgboost_model.pkl
+                            # (avertissement de version au chargement :
+                            #  modèle sérialisé avec une version antérieure)
