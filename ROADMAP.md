@@ -40,14 +40,14 @@
 
 | # | Élément | Risque | Effort |
 |---|---------|--------|--------|
-| D1 | **Webhook Discord en clair** dans `okami.conf` **et** dans l'historique git | Secret compromis : à régénérer | Faible |
-| D2 | `xgboost` **absent du venv** → `joblib.load('model/xgboost_model.pkl')` échoue | Le modèle ne se charge pas | Faible |
+| ✅ D1 | ~~Webhook Discord en clair~~ → `OKAMI_WEBHOOK_URL` prioritaire, `okami.conf` retiré de git, `okami.conf.example` versionné | Résolu (régénération côté Discord à confirmer) | Faible |
+| ✅ D2 | ~~`xgboost` absent~~ → installé (3.4.1), `model/xgboost_model.pkl` chargé | Résolu | Faible |
 | D3 | Le notebook d'entraînement (`nsl-kdd/traning.ipynb`) est **gitignoré** | Source du modèle non versionnée | Faible |
-| D4 | Fichiers morts : `main.py`, `logs.py`, `test.py`, `test3.py`, `trash.py` (dont 2 cassés) | Confusion, imports piégés | Faible |
-| D5 | `__pycache__/*.pyc` versionnés dans git | Bruit dans les diffs | Faible |
-| D6 | `PySimpleGUI==5.0.6` : licence **commerciale** | Risque juridique si diffusion | Moyen |
+| ✅ D4 | ~~Fichiers morts~~ → `main.py`, `logs.py`, `test.py`, `test3.py`, `trash.py` supprimés | Résolu | Faible |
+| ✅ D5 | ~~`__pycache__/*.pyc` versionnés~~ → désindexés + `.gitignore` | Résolu | Faible |
+| ✅ D6 | ~~`PySimpleGUI==5.0.6` (licence commerciale)~~ → migration **FreeSimpleGUI** (LGPL) effectuée | Résolu | Moyen |
 | D7 | `scapy==2.6.0rc1` : release candidate | Instabilité possible | Faible |
-| D8 | Paquet `discordwebhook==1.0.3` en doublon de `discord-webhook` | Incohérence / squatting à vérifier | Faible |
+| ✅ D8 | ~~Paquet `discordwebhook` en doublon~~ → désinstallé (seul `discord-webhook` reste) | Résolu | Faible |
 | D9 | Logique métier mélangée à la GUI (tout dans `okami.py`) | Non testable | Élevé |
 | D10 | Aucun test, aucun CI, README minimal | Régressions silencieuses | Moyen |
 
@@ -91,16 +91,21 @@ paquets → FlowFeatureExtractor → vecteur de features → XGBoost → (label,
 
 ---
 
-### Lot 4 — Sécurité et secrets *(à faire en priorité, ~1 h)*
+### Lot 4 — Sécurité et secrets ✅ *(fait le 07/12/2026, ~1 h)*
 
 1. **Régénérer le webhook Discord** : il est dans l'historique git, il est
    perdu même après modification du fichier.
-2. Versionner `okami.conf.example` (sans secret), ignorer `okami.conf`.
-3. Priorité de lecture : variable d'environnement `OKAMI_WEBHOOK_URL`
-   > `okami.conf`.
-4. Supprimer le doublon `discordwebhook` (D8) après vérification.
-5. Détection des droits insuffisants → message clair
-   « relancer en administrateur » (Npcap l'exige).
+   → ✅ le webhook local a changé (à confirmer côté Discord : l'ancien
+   `1304604530264244234` doit être **supprimé** dans les paramètres du
+   serveur).
+2. ✅ `okami.conf.example` versionné (sans secret), `okami.conf` **ignoré**
+   et retiré de l'index (il reste en local).
+3. ✅ Priorité de lecture : variable d'environnement `OKAMI_WEBHOOK_URL`
+   > `okami.conf` (la source utilisée est affichée au démarrage).
+4. ✅ Doublon `discordwebhook` supprimé (D8) — seul `discord-webhook` reste.
+5. ✅ Droits insuffisants → message clair « relancez Ōkami en
+   administrateur » (Npcap l'exige), à l'absence d'interface comme à
+   l'erreur de sniff.
 
 ---
 
@@ -172,7 +177,7 @@ paquets → FlowFeatureExtractor → vecteur de features → XGBoost → (label,
 
 | Priorité | Lot | Pourquoi |
 |---|---|---|
-| 🔴 1 | **4 — Sécurité** | Secret compromis, ~1 h, risque réel |
+| ✅ 1 | **4 — Sécurité** | Fait le 07/12/2026 |
 | 🔴 2 | **3 — IA** | Raison d'être du projet, gros impact démo |
 | 🟠 3 | **5 — Architecture + tests** | Détecte les régressions avant d'aller loin |
 | 🟠 4 | **6 — Détection élargie** | Couverture réelle d'un IDS |
@@ -180,5 +185,6 @@ paquets → FlowFeatureExtractor → vecteur de features → XGBoost → (label,
 | 🟡 6 | **8 — Performances** | Nécessaire si trafic élevé |
 | 🟢 7 | **9 — Packaging** | Diffusion du projet |
 
-**Dette à enchaîner en parallèle (rapide)** : D2 (installer `xgboost`),
-D4 (fichiers morts), D5 (pyc), D3 (versionner le notebook d'entraînement).
+**Dette à enchaîner en parallèle (rapide)** : ~~D2 (installer `xgboost`)~~ ✅,
+~~D4 (fichiers morts)~~ ✅, ~~D5 (pyc)~~ ✅, D3 (versionner le notebook
+d'entraînement).

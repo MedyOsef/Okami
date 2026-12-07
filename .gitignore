@@ -10,6 +10,7 @@ __pycache__/
 # Fichier généré au démarrage par okami.py (redimensionnement du logo)
 resized_image.png
 
-# Secrets : ne jamais versionner le webhook réel
+# Secrets : jamais versionnés (le modèle sans secret est okami.conf.example)
+okami.conf
 okami.conf.local
 .env

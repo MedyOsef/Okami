@@ -139,7 +139,8 @@ else:
 if not ifaces:
     sg.popup_error(
         "Aucune interface réseau détectée.\n"
-        "Vérifiez les droits d'administration et l'installation de Npcap/libpcap.",
+        "Relancez Ōkami en administrateur et vérifiez "
+        "l'installation de Npcap/libpcap.",
         title="Ōkami",
     )
     raise SystemExit(1)
@@ -263,9 +264,12 @@ window.TKroot.geometry("1480x950")
 
 add_log(f"Okami démarré — journal : {config.log_dir}")
 if config.webhook_url:
-    add_log("Alertes Discord activées (webhook lu dans okami.conf).")
+    add_log(f"Alertes Discord activées (webhook via {config.webhook_source}).")
 else:
-    add_log("Aucun webhook dans okami.conf : alertes locales uniquement.")
+    add_log(
+        "Aucun webhook configuré (OKAMI_WEBHOOK_URL ou okami.conf) : "
+        "alertes locales uniquement."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -455,7 +459,10 @@ def _capture_loop():
             reason = str(exc).lower()
             hint = ""
             if "adapter" in reason or "permission" in reason or "denied" in reason:
-                hint = " → vérifiez les droits administrateur et Npcap/libpcap."
+                hint = (
+                    " → relancez Ōkami en administrateur "
+                    "(Npcap/libpcap l'exige) et vérifiez son installation."
+                )
             add_log(f"Erreur de capture sur « {iface} » : {exc}{hint}")
             if errors >= MAX_SNIFF_ERRORS:
                 capture_wanted = False

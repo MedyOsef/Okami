@@ -71,7 +71,24 @@ def _ensure_dir(path: Path, *fallbacks: Path) -> Path:
 # --- Réglages lus dans okami.conf -------------------------------------------
 interface = _get("General", "interface")
 admin_name = _get("General", "admin_name")
-webhook_url = _get("General", "webhook_url")
+
+# Webhook Discord : la variable d'environnement prime sur okami.conf, pour
+# que le secret puisse vivre hors du dépôt (voir ROADMAP, lot 4).
+_env_webhook = os.environ.get("OKAMI_WEBHOOK_URL", "").strip()
+_conf_webhook = _get("General", "webhook_url")
+webhook_url = _env_webhook or _conf_webhook
+if _env_webhook:
+    webhook_source = "variable OKAMI_WEBHOOK_URL"
+elif _conf_webhook:
+    webhook_source = "okami.conf"
+else:
+    webhook_source = "aucune source"
+
+if not CONFIG_FILE.exists():
+    print(
+        f"[Okami] {CONFIG_FILE} absent : "
+        "copiez okami.conf.example vers okami.conf et renseignez-le."
+    )
 
 rule_file = _get("Files", "rule_file")
 log_enabled = _as_bool(_get("Files", "login"), True)

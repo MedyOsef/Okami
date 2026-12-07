@@ -1,0 +1,23 @@
+#okami.conf
+# Modèle de configuration d'Ōkami — versionner CE fichier, jamais okami.conf.
+#
+# Installation :  copiez ce fichier vers okami.conf, puis renseignez-le.
+#                 cp okami.conf.example okami.conf
+#
+# Le webhook Discord peut aussi être fourni hors du fichier, via la variable
+# d'environnement OKAMI_WEBHOOK_URL (prioritaire sur cette valeur).
+
+[General]
+#the network interface to be analyzed
+interface = Ethernet
+
+admin_name = Your Name
+
+#webhook link to receive alert messages (laisser vide = alertes locales)
+webhook_url =
+
+[Files]
+rule_file =
+login = true
+login_path = /var/log/okami/
+pcap_path = /etc/okami/pcapfiles
