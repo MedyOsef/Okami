@@ -45,6 +45,20 @@ def _as_bool(value: str, default: bool = False) -> bool:
     return value.lower() in {"1", "true", "yes", "on"}
 
 
+def _as_int(value: str, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _as_float(value: str, default: float) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
 def _as_path(value: str, default: Path) -> Path:
     """Convertit un chemin de configuration en ``Path`` utilisable ici."""
     if not value:
@@ -92,6 +106,15 @@ if not CONFIG_FILE.exists():
 
 rule_file = _get("Files", "rule_file")
 log_enabled = _as_bool(_get("Files", "login"), True)
+
+# --- Intelligence artificielle (section [ML]) -------------------------------
+# ml_alert = false : mode observation — les détections s'affichent et se
+# journalisent, mais rien n'est envoyé sur Discord.
+ml_enabled = _as_bool(_get("ML", "enabled"), True)
+ml_alert = _as_bool(_get("ML", "alert"), False)
+ml_threshold = _as_float(_get("ML", "threshold"), 0.85)
+ml_check_packets = max(1, _as_int(_get("ML", "check_packets"), 50))
+ml_min_packets = max(1, _as_int(_get("ML", "min_packets"), 4))
 
 # Chemins : ceux de okami.conf s'ils sont utilisables, sinon les replis.
 log_dir = _ensure_dir(

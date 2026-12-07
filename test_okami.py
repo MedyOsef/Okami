@@ -16,7 +16,7 @@ import time
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-from scapy.all import ICMP, IP, TCP, UDP
+from scapy.all import ICMP, IP, Raw, TCP, UDP
 
 import config
 
@@ -135,7 +135,91 @@ def main():
     okami.stop_capture()
     check("arret_final", okami.capture_wanted is False)
 
-    print("\n7. Fermeture")
+    print("\n7. Intelligence artificielle (XGBoost)")
+    import ml
+
+    # On repart d'un état propre : les sections précédentes ont alimenté
+    # le suivi de flux via pkt_process.
+    _pump()
+    okami.ml_list.clear()
+    okami._ml_alerted.clear()
+    okami._ml_alert_count = 0
+    ml.reset()
+
+    check("ml_disponible", ml.available, ml.unavailable_reason)
+    check("ml_active", ml.enabled)
+    check("ml_attendu_15_features", len(ml.FEATURES) == 15, len(ml.FEATURES))
+
+    # Encodages identiques à ceux du notebook d'entraînement.
+    check("enc_proto_tcp", ml.PROTOCOL_MAP["tcp"] == 1)
+    check("enc_service_http", ml.SERVICE_MAP["http"] == 24)
+    check("enc_flag_SF", ml.FLAG_MAP["SF"] == 9)
+
+    # Flux TCP complet : SYN -> SYN-ACK -> ACK -> données.
+    src, dst = "203.0.113.60", "198.51.100.9"
+    flow_pkts = [
+        IP(src=src, dst=dst) / TCP(sport=40000, dport=80, flags="S"),
+        IP(src=dst, dst=src) / TCP(sport=80, dport=40000, flags="SA"),
+        IP(src=src, dst=dst) / TCP(sport=40000, dport=80, flags="A"),
+        IP(src=src, dst=dst) / TCP(sport=40000, dport=80, flags="A")
+        / Raw(b"x" * 200),
+    ]
+    for p in flow_pkts:
+        ml.observe(p)
+    check("flux_suivi", ml.flows_count() == 1, ml.flows_count())
+
+    flow = next(iter(ml._flows.values()))
+    check("flag_du_flux_SF", ml.flag_class(flow) == "SF", ml.flag_class(flow))
+    check("service_http", ml.service_name(flow) == "http",
+          ml.service_name(flow))
+    vec = ml.features_for(flow)
+    check("vecteur_15_features", len(vec) == 15, len(vec))
+    check("duree_entre_0_et_fenetre", 0 <= vec[0] <= 60, vec[0])
+    check("protocol_encodé", vec[1] == 1, vec[1])
+    check("service_encodé", vec[2] == 24, vec[2])
+    check("flag_encodé", vec[3] == 9, vec[3])
+    check("src_bytes_données", vec[4] == 200, vec[4])
+    check("logged_in_etabli", vec[8] == 1, vec[8])
+    check("count_coherent", vec[10] >= 1, vec[10])
+
+    # Inférence : seuil à 0 pour forcer la détection, puis contrôle du
+    # signalement unique par flux.
+    detections = ml.infer(threshold=0.0)
+    check("inference_detecte_le_flux", len(detections) >= 1, detections[:1])
+    det = detections[0]
+    check("detection_champs_complets",
+          all(k in det for k in
+              ("src", "dst", "dport", "service", "label", "proba", "pkts")),
+          sorted(det))
+    check("source_du_flux", det["src"] == src, det["src"])
+    check("proba_bornee", 0.0 <= det["proba"] <= 1.0, det["proba"])
+    check("une_seule_alerte_par_flux", ml.infer(threshold=0.0) == [],
+          ml.infer(threshold=0.0))
+
+    # Traitement côté interface : panneau, compteur, cooldown.
+    okami._handle_ml_detection(det)
+    okami._handle_ml_detection(det)  # déjà signalé : ne doit pas compter double
+    _pump()
+    check("panneau_ia_rempli", any("[IA]" in m for m in okami.ml_list),
+          list(okami.ml_list))
+    check("compteur_ia", okami._ml_alert_count == 1, okami._ml_alert_count)
+    check("barre_etat_ia", "IA :" in okami._status_text(),
+          okami._status_text())
+
+    # Cadence : une inférence tous les ml_check_packets paquets, pas par paquet.
+    ml.reset()
+    other = IP(src="203.0.113.61", dst="198.51.100.9") / TCP(
+        sport=41000, dport=443, flags="S"
+    )
+    triggered = []
+    for _ in range(config.ml_check_packets):
+        ml.observe(other)
+        triggered.append(ml.due())
+    check("cadence_inference", triggered.count(True) == 1,
+          f"{triggered.count(True)} inférence(s) sur "
+          f"{config.ml_check_packets} paquets")
+
+    print("\n8. Fermeture")
     try:
         okami.ani.event_source.stop()
     except Exception:

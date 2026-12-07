@@ -21,3 +21,15 @@ rule_file =
 login = true
 login_path = /var/log/okami/
 pcap_path = /etc/okami/pcapfiles
+
+[ML]
+# Détection par le modèle XGBoost (model/xgboost_model.pkl)
+enabled = true
+# Seuil de probabilité d'attaque pour signaler un flux (0.0 - 1.0)
+threshold = 0.85
+# Nombre de paquets entre deux inférences (pas par paquet : coût CPU)
+check_packets = 50
+# Paquets minimum dans un flux avant de le juger
+min_packets = 4
+# false = mode observation (affichage uniquement), true = alertes Discord
+alert = false

@@ -17,6 +17,9 @@
 - `.gitignore` : `__pycache__/`, `*.pyc`, artefacts générés, secrets.
 
 **Fiabilité (`okami.py`)**
+- **IA (lot 3)** : `ml.py` reconstruit les 15 features NSL-KDD par flux et
+  lance XGBoost tous les N paquets ; panneau « MENACES IA », alerte Discord
+  dédiée, mode observation par défaut (`[ML] alert = false`).
 - La thread de capture ne touche plus à Tkinter : messages via `ui_queue`,
   appliqués par la boucle principale (`pump_ui` / `refresh_display`).
   → plus de plantage aléatoire lié aux mises à jour multi-threads.
@@ -55,39 +58,42 @@
 
 ## 2. Évolutions proposées
 
-### Lot 3 — Intelligence artificielle ⭐ *valeur différenciante*
+### Lot 3 — Intelligence artificielle ✅ *(fait le 07/12/2026, inférence en temps réel)*
 
 C'est **le** lot qui rend le « propulsé par IA » du README vrai aujourd'hui.
-`xgboost_model.py` charge le modèle… mais rien ne l'appelle.
+`xgboost_model.py` charge le modèle… mais rien ne l'appelait.
 
-**Architecture proposée : `okami/ml.py`**
+**Architecture livrée : `ml.py`** (au racine et non `okami/ml.py` : un package
+`okami/` entrerait en conflit avec `okami.py` — à renommer dans le lot 5)
 
 ```
-paquets → FlowFeatureExtractor → vecteur de features → XGBoost → (label, proba)
-                ↑ agrégation par flux 5-tuple + fenêtre glissante
+paquets → suivi de flux (5-tuple) → 15 features NSL-KDD → XGBoost → (label, proba)
+                ↑ fenêtres « same host / same service » de 2 s
 ```
 
-1. **Installer `xgboost`** (voir D2) et vérifier le chargement des deux pickles.
-2. **Extraction de features** : le modèle est entraîné sur NSL-KDD (41
-   features « connectivity-based »). Deux approches :
-   - *Rapide* : sous-ensemble calculable en temps réel (durée du flux,
-     nombre de paquets/ octets, ratio SYN/ACK, port de destination,
-     protocole, flags, taux de paquets par seconde).
-   - *Robuste* : reconstruction complète des 41 features NSL-KDD à partir
-     d'une fenêtre glissante — à valider contre le notebook.
-3. **Inférence** : par flux, toutes les N secondes ou tous les M paquets
-   (pas par paquet : coût CPU).
-4. **Interface** : colonne/badge `ML` dans *ALL PACKETS* + panneau dédié
-   « Menaces détectées par l'IA » avec le score de confiance.
-5. **Alerte** : envoi Discord enrichi (`label`, `probabilité`, `flux`),
-   distinct de l'alerte « règle ».
-6. **Config** : `ml_threshold = 0.85`, `ml_enabled = true` dans `okami.conf`.
-7. **Évaluation** : matrice de confusion sur `KDDTest+`, courbe PR,
-   export du rapport ; script `training/train.py` qui remplace le notebook.
+1. ✅ `xgboost` installé (D2) ; les deux pickles se chargent.
+2. ✅ **Extraction des 15 features réelles du modèle** (et non 41) :
+   identifiées dans le notebook (`duration`, `protocol_type`, `service`,
+   `flag`, `src_bytes`, `dst_bytes`, `wrong_fragment`, `hot`, `logged_in`,
+   `num_compromised`, `count`, `srv_count`, `serror_rate`, `srv_serror_rate`,
+   `rerror_rate`), encodages LabelEncoder reproduits à l'identique
+   (vérifiés contre `KDDTrain+.txt`), port → service, drapeaux TCP →
+   classes NSL-KDD (SF/S0/REJ/RSTO), fenêtre glissante de 2 s.
+3. ✅ **Inférence par flux, tous les N paquets** (`check_packets = 50`),
+   mémoire bornée (10 000 flux, FIFO), une alerte par flux.
+4. ✅ **Panneau « MENACES IA (XGBoost) »** dans l'interface + entrée dans
+   la barre d'état (flux suivis, détections).
+5. ✅ **Alerte Discord distincte** (embed orange « Alerte IA — XGBoost »
+   avec probabilité, destination, service), séparée de l'alerte « règle ».
+6. ✅ **Config** : section `[ML]` (`enabled`, `threshold = 0.85`,
+   `check_packets`, `min_packets`, `alert`).
+7. ⬜ **Évaluation** : matrice de confusion sur `KDDTest+`, courbe PR,
+   script `training/train.py` qui remplace le notebook.
 
 > ⚠️ **Point d'attention** : un modèle entraîné sur NSL-KDD appliqué à du
-> trafic réel produit souvent du faux positif. Prévoir un mode « observation »
-> (affichage sans alerte) avant d'activer les notifications.
+> trafic réel produit souvent du faux positif. → Livré en **mode
+> observation par défaut** (`alert = false` : affichage sans envoi Discord),
+> à basculer en `alert = true` une fois le modèle validé.
 
 ---
 
@@ -178,7 +184,7 @@ paquets → FlowFeatureExtractor → vecteur de features → XGBoost → (label,
 | Priorité | Lot | Pourquoi |
 |---|---|---|
 | ✅ 1 | **4 — Sécurité** | Fait le 07/12/2026 |
-| 🔴 2 | **3 — IA** | Raison d'être du projet, gros impact démo |
+| ✅ 2 | **3 — IA** | Fait le 07/12/2026 (reste : évaluation KDDTest+) |
 | 🟠 3 | **5 — Architecture + tests** | Détecte les régressions avant d'aller loin |
 | 🟠 4 | **6 — Détection élargie** | Couverture réelle d'un IDS |
 | 🟡 5 | **7 — Persistance / rapports** | Utile en usage réel |

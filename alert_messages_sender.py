@@ -36,29 +36,64 @@ except locale.Error:
     pass  # paquet de langue absent : on garde la locale par défaut
 
 
-def _send_now(src_ip, dst_ip, host):
+def _send_now(src_ip, dst_ip, host, kind="scan", details=None):
     """Émet réellement l'alerte. Appelé uniquement depuis la thread dédiée."""
     if not config.webhook_url:
         logger.info("Aucun webhook configuré : alerte enregistrée localement.")
         return
 
-    webhook = DiscordWebhook(
-        url=config.webhook_url,
-        timeout=WEBHOOK_TIMEOUT,
-        content="⚠️ Alerte : une activité suspecte a été détectée.",
-    )
-    embed = DiscordEmbed(
-        title="Alerte Sécurité",
-        description="Une menace d'intrusion a été détectée.",
-        color="03b2f8",
-    )
-    embed.add_embed_field(name="Type d'attaque", value="Scan de port")
-    embed.add_embed_field(name="Adresse IP Source", value=str(src_ip))
-    embed.add_embed_field(name="Sur", value=f"{host} ({dst_ip})")
-    embed.add_embed_field(
-        name="Horodatage",
-        value=datetime.now().strftime("%d %B %Y %Hh:%Mm:%Ss"),
-    )
+    if kind == "ml":
+        details = details or {}
+        webhook = DiscordWebhook(
+            url=config.webhook_url,
+            timeout=WEBHOOK_TIMEOUT,
+            content="🤖 Détection IA : une menace a été identifiée par le "
+                    "modèle XGBoost.",
+        )
+        embed = DiscordEmbed(
+            title="Alerte IA — XGBoost",
+            description="Menace détectée par l'analyse machine learning.",
+            color="ff9900",
+        )
+        embed.add_embed_field(
+            name="Menace",
+            value=f"{details.get('label', 'attack')} "
+                  f"({details.get('proba', 0):.0%})",
+        )
+        embed.add_embed_field(name="Adresse IP Source", value=str(src_ip))
+        embed.add_embed_field(
+            name="Destination",
+            value=f"{dst_ip}:{details.get('dport', '?')} "
+                  f"({details.get('service', '?')})",
+        )
+        embed.add_embed_field(
+            name="Flux",
+            value=f"{details.get('proto', '?').upper()}, "
+                  f"{details.get('pkts', 0)} paquets, "
+                  f"{details.get('duration', 0)} s",
+        )
+        embed.add_embed_field(
+            name="Horodatage",
+            value=datetime.now().strftime("%d %B %Y %Hh:%Mm:%Ss"),
+        )
+    else:
+        webhook = DiscordWebhook(
+            url=config.webhook_url,
+            timeout=WEBHOOK_TIMEOUT,
+            content="⚠️ Alerte : une activité suspecte a été détectée.",
+        )
+        embed = DiscordEmbed(
+            title="Alerte Sécurité",
+            description="Une menace d'intrusion a été détectée.",
+            color="03b2f8",
+        )
+        embed.add_embed_field(name="Type d'attaque", value="Scan de port")
+        embed.add_embed_field(name="Adresse IP Source", value=str(src_ip))
+        embed.add_embed_field(name="Sur", value=f"{host} ({dst_ip})")
+        embed.add_embed_field(
+            name="Horodatage",
+            value=datetime.now().strftime("%d %B %Y %Hh:%Mm:%Ss"),
+        )
     webhook.add_embed(embed)
 
     response = webhook.execute()
@@ -69,19 +104,23 @@ def _send_now(src_ip, dst_ip, host):
 def _worker():
     """Consomme la file d'attente : une alerte à la fois, sans bloquer l'app."""
     while True:
-        src_ip, dst_ip, host = _queue.get()
+        src_ip, dst_ip, host, kind, details = _queue.get()
         try:
-            _send_now(src_ip, dst_ip, host)
+            _send_now(src_ip, dst_ip, host, kind, details)
         except Exception as exc:  # réseau absent, webhook révoqué, ...
             logger.warning("Échec de l'envoi de l'alerte Discord : %s", exc)
         finally:
             _queue.task_done()
 
 
-def send_message(src_ip, dst_ip, host=hostname):
-    """Met l'alerte en file d'attente. Retourne immédiatement, jamais bloquant."""
+def send_message(src_ip, dst_ip, host=hostname, kind="scan", details=None):
+    """Met l'alerte en file d'attente. Retourne immédiatement, jamais bloquant.
+
+    ``kind`` vaut ``"scan"`` (alerte de règle) ou ``"ml"`` (détection IA) ;
+    ``details`` porte les champs spécifiques à l'alerte IA.
+    """
     try:
-        _queue.put_nowait((src_ip, dst_ip, host))
+        _queue.put_nowait((src_ip, dst_ip, host, kind, details))
     except queue.Full:
         logger.warning("File d'alertes saturée : alerte non envoyée.")
 

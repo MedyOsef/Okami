@@ -31,6 +31,7 @@ from scapy.arch import get_if_list
 
 import alert_messages_sender
 import config
+import ml
 
 logger = config.setup_logging()
 
@@ -41,6 +42,7 @@ MAX_PACKETS = 20_000   # paquets conservés en mémoire (export .pcap)
 MAX_VISIBLE = 500      # lignes affichées dans la liste « ALL PACKETS »
 MAX_ALERTS = 500       # alertes affichées
 MAX_LOGS = 500         # entrées affichées dans la zone de logs
+MAX_ML = 500           # détections IA affichées dans le panneau dédié
 UI_REFRESH_MS = 250    # cadence de rafraîchissement de l'interface
 SNIFF_TIMEOUT = 1      # s : permet d'arrêter la capture sans attendre un paquet
 MAX_SNIFF_ERRORS = 5   # erreurs consécutives avant abandon
@@ -58,8 +60,10 @@ visible_packets = []                         # copie affichée dans la listbox
 # Écrit et lu PAR L'INTERFACE UNIQUEMENT (aucun verrou nécessaire).
 log_list = deque(maxlen=MAX_LOGS)
 alert_list = deque(maxlen=MAX_ALERTS)
+ml_list = deque(maxlen=MAX_ML)      # détections IA (panneau « MENACES IA »)
 _logs_dirty = False
 _alerts_dirty = False
+_ml_dirty = False
 
 # Messages produits par la thread de capture -> appliqués par l'interface.
 ui_queue: "queue.Queue[tuple]" = queue.Queue()
@@ -76,6 +80,10 @@ active_filter = ""
 # Détection de scans
 alerted_ips = {}
 scan_attempts = defaultdict(list)
+
+# Détection IA : alertes émises par flux (une par flux, puis cooldown).
+_ml_alerted = {}
+_ml_alert_count = 0
 SYN_THRESHOLD = 20
 FIN_THRESHOLD = 5
 NULL_THRESHOLD = 5
@@ -233,13 +241,42 @@ layout = [
     ],
     [
         sg.Canvas(key="-CANVAS-"),
-        sg.Listbox(
-            key="-logs-",
-            size=(115, 30),
-            font=("Helvetica", 9),
-            values=[],
-            enable_events=True,
-            text_color="white",
+        sg.Column(
+            [
+                [sg.Text("LOGS", font=("Helvetica Bold", 14))],
+                [
+                    sg.Listbox(
+                        key="-logs-",
+                        size=(66, 29),
+                        font=("Helvetica", 9),
+                        values=[],
+                        enable_events=True,
+                        text_color="white",
+                    )
+                ],
+            ]
+        ),
+        sg.Column(
+            [
+                [
+                    sg.Text(
+                        "MENACES IA (XGBoost)",
+                        font=("Helvetica Bold", 14),
+                        text_color="#ff9900",
+                    )
+                ],
+                [
+                    sg.Listbox(
+                        key="-ml-",
+                        size=(46, 29),
+                        font=("Helvetica", 9),
+                        values=[],
+                        enable_events=True,
+                        text_color="#ff9900",
+                    )
+                ],
+            ],
+            pad=((10, 0), (0, 0)),
         ),
     ],
     [
@@ -269,6 +306,20 @@ else:
     add_log(
         "Aucun webhook configuré (OKAMI_WEBHOOK_URL ou okami.conf) : "
         "alertes locales uniquement."
+    )
+if ml.enabled:
+    _ml_mode = (
+        "alertes Discord actives" if config.ml_alert
+        else "mode observation (affichage uniquement)"
+    )
+    add_log(
+        f"IA XGBoost prête : seuil {config.ml_threshold:.2f}, "
+        f"inférence tous les {config.ml_check_packets} paquets, {_ml_mode}."
+    )
+else:
+    add_log(
+        "IA indisponible : "
+        + (ml.unavailable_reason or "désactivée dans okami.conf ([ML]).")
     )
 
 
@@ -310,6 +361,14 @@ def pkt_process(pkt):
     _count_protocol(pkt)
     detect_scans(pkt)
 
+    # Intelligence artificielle : suivi du flux puis inférence périodique
+    # (une fois tous les ml_check_packets paquets, jamais par paquet).
+    if ml.enabled:
+        ml.observe(pkt)
+        if ml.due():
+            for detection in ml.infer():
+                _handle_ml_detection(detection)
+
 
 # ---------------------------------------------------------------------------
 # Détection de scans
@@ -334,12 +393,50 @@ def _purge_detection_tables(now):
     """Oublie les IPs et les tentatives trop vieilles (mémoire bornée)."""
     for ip in [ip for ip, ts in alerted_ips.items() if now - ts > TIME_WINDOW]:
         del alerted_ips[ip]
+    for key in [k for k, ts in _ml_alerted.items() if now - ts > TIME_WINDOW]:
+        del _ml_alerted[key]
     for ip in [
         ip
         for ip, attempts in scan_attempts.items()
         if not attempts or now - attempts[-1][1] > TIME_WINDOW
     ]:
         del scan_attempts[ip]
+
+
+def _handle_ml_detection(detection):
+    """Affiche et journalise une détections IA (Discord si ml_alert=true).
+
+    Appelé depuis la thread de capture : tout passe par ``ui_queue``.
+    """
+    global _ml_alert_count
+
+    src_ip, dst_ip = detection["src"], detection["dst"]
+    if src_ip == _host_ip(active_iface):
+        return  # notre propre trafic n'est pas une menace
+
+    now = time.time()
+    key = (src_ip, dst_ip, detection["dport"])
+    last = _ml_alerted.get(key)
+    if last is not None and now - last < TIME_WINDOW:
+        return  # flux déjà signalé récemment
+    _ml_alerted[key] = now
+    _ml_alert_count += 1
+
+    message = (
+        f"[IA] {detection['label']} ({detection['proba']:.0%}) — "
+        f"{src_ip} → {dst_ip}:{detection['dport']} "
+        f"({detection['service']}, {detection['pkts']} paquets)"
+    )
+    ui_queue.put(("ml", message))
+    add_log(message)
+    if config.ml_alert:
+        alert_messages_sender.send_message(
+            src_ip, dst_ip, kind="ml", details=detection
+        )
+    else:
+        logger.info(
+            "Mode observation IA : détection non envoyée sur Discord."
+        )
 
 
 def detect_scans(pkt):
@@ -487,15 +584,20 @@ def start_capture(iface, bpf_filter):
     """Remet l'état à zéro et démarre la capture sur l'interface donnée."""
     global capture_wanted, active_iface, active_filter
     global packets_version, packets_total, _pkt_limit_warned, _purge_counter
+    global _ml_alert_count
 
     with packets_lock:
         packets.clear()
         packets_version += 1  # force le rafraîchissement de la listbox
     alert_list.clear()
     log_list.clear()
+    ml_list.clear()
     proto_counts.update({"TCP": 0, "UDP": 0, "ICMP": 0, "Other": 0})
     scan_attempts.clear()
     alerted_ips.clear()
+    _ml_alerted.clear()
+    _ml_alert_count = 0
+    ml.reset()
 
     packets_total = 0
     _pkt_limit_warned = False
@@ -541,7 +643,7 @@ def apply_capture_ui(active):
 
 def pump_ui():
     """Applique à l'interface les messages produits par la thread de capture."""
-    global _logs_dirty, _alerts_dirty, capture_wanted
+    global _logs_dirty, _alerts_dirty, _ml_dirty, capture_wanted
 
     while True:
         try:
@@ -555,6 +657,9 @@ def pump_ui():
         elif kind == "alert":
             alert_list.append(payload)
             _alerts_dirty = True
+        elif kind == "ml":
+            ml_list.append(payload)
+            _ml_dirty = True
         elif kind == "stopped":
             # La capture s'est arrêtée d'elle-même (erreur) : on resynchronise.
             capture_wanted = False
@@ -572,12 +677,17 @@ def _status_text():
     )
     if kept >= MAX_PACKETS:
         text += "  |  ⚠ mémoire saturée : les plus anciens paquets sont écartés"
+    if ml.enabled:
+        text += (
+            f"  |  IA : {ml.flows_count()} flux suivis"
+            f" · {_ml_alert_count} détection(s)"
+        )
     return text
 
 
 def refresh_display():
     """Met à jour les listes et la barre d'état (uniquement si nécessaire)."""
-    global _logs_dirty, _alerts_dirty, visible_packets, _seen_version
+    global _logs_dirty, _alerts_dirty, _ml_dirty, visible_packets, _seen_version
 
     # Paquets : reconstruit la liste seulement quand un paquet est arrivé.
     with packets_lock:
@@ -602,6 +712,12 @@ def refresh_display():
         _logs_dirty = False
         window["-logs-"].update(
             values=list(log_list), scroll_to_index=len(log_list) - 1
+        )
+
+    if _ml_dirty:
+        _ml_dirty = False
+        window["-ml-"].update(
+            values=list(ml_list), scroll_to_index=len(ml_list) - 1
         )
 
     window["-STATUS-"].update(_status_text())
