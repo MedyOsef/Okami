@@ -1,266 +1,740 @@
-import PySimpleGUI as sg  # Pour l'interface graphique
-import psutil
-import scapy.all as scp  # Pour la capture de paquets
-import scapy.arch.windows as scpwinarch  # Pour les interfaces Windows
-import threading  # Pour exécuter la capture de paquets en parallèle
+#!env/bin/python
+"""
+Ōkami — Intrusion Detection System assisté par intelligence artificielle.
+
+Capture de paquets (Scapy), détection de scans (SYN / FIN / NULL / XMAS),
+visualisation en temps réel (Matplotlib) et alertes Discord.
+
+Règle d'or de ce module : la thread de capture ne touche jamais directement
+à l'interface Tk (non thread-safe). Elle dépose ses messages dans
+``ui_queue`` ; seule la boucle d'événements principale les applique via
+``pump_ui()`` / ``refresh_display()``.
+"""
 import platform
-from datetime import datetime
-from scapy.arch import get_if_list
-import matplotlib.pyplot as plt  # Pour les graphiques
-import matplotlib.animation as animation
-import time  # Pour gérer les horodatages des SYN
-from collections import defaultdict  # Pour stocker les tentatives SYN
-from PIL import Image
+import queue
 import socket
-import configparser
+import threading
+import time
+from collections import defaultdict, deque
+from datetime import datetime
+
+import matplotlib.animation as animation
+import matplotlib.pyplot as plt
+import psutil
+import scapy.all as scp
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+from PIL import Image
+# FreeSimpleGUI est le fork gratuit (LGPL) de PySimpleGUI. La version
+# PySimpleGUI 5 installée ici refuse de démarrer : licence expirée.
+import FreeSimpleGUI as sg
+from scapy.arch import get_if_list
+
 import alert_messages_sender
+import config
 
+logger = config.setup_logging()
 
-# Fonction pour redimensionner l'image
-def resize_image(image_path, new_width, new_height):
-    image = Image.open(image_path)
-    image = image.resize((new_width, new_height))  # Redimensionner l'image
-    image.save("resized_image.png")  # Sauvegarder la nouvelle image redimensionnée
-    return "resized_image.png"
+# ---------------------------------------------------------------------------
+# Limites : l'application doit rester stable sur des captures longues.
+# ---------------------------------------------------------------------------
+MAX_PACKETS = 20_000   # paquets conservés en mémoire (export .pcap)
+MAX_VISIBLE = 500      # lignes affichées dans la liste « ALL PACKETS »
+MAX_ALERTS = 500       # alertes affichées
+MAX_LOGS = 500         # entrées affichées dans la zone de logs
+UI_REFRESH_MS = 250    # cadence de rafraîchissement de l'interface
+SNIFF_TIMEOUT = 1      # s : permet d'arrêter la capture sans attendre un paquet
+MAX_SNIFF_ERRORS = 5   # erreurs consécutives avant abandon
 
-# Chemin de l'image d'origine
-image_path = "assets/logo-7.png"
+# ---------------------------------------------------------------------------
+# État partagé
+# ---------------------------------------------------------------------------
+# Écrit par la thread de capture, lu par l'interface (protégé par verrou).
+packets = deque(maxlen=MAX_PACKETS)          # (uid, ligne affichée, paquet)
+packets_lock = threading.Lock()
+packets_version = 0                          # incrémenté à chaque paquet
+packets_total = 0                            # total de la session en cours
+visible_packets = []                         # copie affichée dans la listbox
 
-# Redimensionner l'image (par exemple 200x200)
-resized_image_path = resize_image(image_path, 110, 110)
+# Écrit et lu PAR L'INTERFACE UNIQUEMENT (aucun verrou nécessaire).
+log_list = deque(maxlen=MAX_LOGS)
+alert_list = deque(maxlen=MAX_ALERTS)
+_logs_dirty = False
+_alerts_dirty = False
 
+# Messages produits par la thread de capture -> appliqués par l'interface.
+ui_queue: "queue.Queue[tuple]" = queue.Queue()
 
-# Définir le thème et les éléments de l'interface
-sg.theme("DarkGrey15")
+# Compteurs de protocoles : mis à jour à l'arrivée, lus par le graphe (O(1)).
+proto_counts = {"TCP": 0, "UDP": 0, "ICMP": 0, "Other": 0}
 
-# Liste pour stocker les résumés des paquets capturés
-alert_list = []
-pktsummarylist = []
-updatepklist = False  # Indique si la capture est en cours
+# Capture
+capture_thread = None
+capture_wanted = False
+active_iface = None
+active_filter = ""
 
-# Définition du menu
-menu_def = [['&File', ['&Open', '&Save::savekey', '---', '&Properties', 'E&xit']],
-            ['&Help', ['&About...']]]
-
-# Obtenir les interfaces réseau
-if platform.system() == "Windows":
-    ifaces = [str(x["name"]) for x in scpwinarch.get_windows_if_list() if len(str(x["name"])) <= 26]
-else:
-    ifaces = get_if_list()
-capiface = ifaces[2]
-
-# Définir la disposition de l'interface graphique
-layout = [[sg.Menu(menu_def)],
-          [sg.Text("Interface:", font=('Helvetica Bold', 10)),
-           sg.Combo(values=ifaces, readonly=True, key='-COMBO-', enable_events=True, default_value=ifaces[2], text_color='#f3f3f3'),
-            sg.Text('BPF Filters:', pad=((20, 0) ,0)),
-            sg.Input(key='-FILTERED-', size=(70, 10), font=('Helvetica', 13),default_text="", text_color='#f3f3f3'),
-            sg.Button('Apply',key="-apply-",  button_color=('#f3f3f3', '#0a85d9'), size=(10, None), font=('Helvetica Bold', 11)),
-           sg.Image(filename=resized_image_path, pad=((70, 0) ,0)),],
-          [sg.Button("Start Capture", key="-startcap-", button_color=('#f3f3f3', '#0a85d9')),
-           sg.Button("Stop Capture", key="-stopcap-", disabled=True),
-           sg.Button("Save Capture", key="-savepcap-", disabled=True),
-           sg.Button("Show Proto Stats", key="-showstats-", button_color=('#0a85d9', '#f3f3f3')),],  # Bouton pour afficher les statistiques
-          [sg.Text("ALL PACKETS", font=('Helvetica Bold', 14), size=(52, None), justification="left"),
-           sg.Text("ALERT PACKETS", font=('Helvetica Bold', 14),pad=((145, 0) ,0), size=(70, None) , justification="left")],
-          [sg.Listbox(key='-pktsall-', size=(78,31),font=('Helvetica', 12), values=alert_list, enable_events=True, text_color='#0a85d9'),
-           sg.Listbox(key='-alerts-', size=(95,31),font=('Helvetica', 12), values=pktsummarylist, enable_events=True, text_color='red')],
-]
-
-# Créer la fenêtre
-window = sg.Window("Ōkami", layout, icon="assets/logo.ico", size=(1350, 800), finalize=True)
-
-def get_host_ip(interface):
-# Obtenir les informations de toutes les interfaces réseau
-    interfaces = psutil.net_if_addrs()
-
-    # Vérifier si l'interface existe et récupérer son adresse IPv4
-    if interface in interfaces:
-        for address in interfaces[interface]:
-            if address.family == socket.AF_INET:  # Utiliser socket.AF_INET
-                return address.address
-    else:
-        pass
-
-
-
-pkt_list = []  # Pour stocker les objets paquet
-alert_list = []  # Liste pour stocker les alertes
-filter_expression = ""
-
-# Fonction de traitement des paquets
-def pkt_process(pkt):
-    global pktsummarylist
-    global pkt_list
-    pkt_summary = pkt.summary()  # Obtenir un résumé du paquet
-    pktsummarylist.append(pkt_summary+datetime.now().strftime(" - %d/%m/%Y %H:%M:%S"))  # Ajouter le résumé à la liste
-    pkt_list.append(pkt)  # Ajouter le paquet à la liste des paquets capturés
-
-    # Appel de la fonction de détection de scan SYN
-    # detect_syn_scan(pkt)
-    detect_scans(pkt)
-
-# Fonction pour démarrer la capture de paquets
-def start_capture():
-    global updatepklist
-    updatepklist = True
-    pktsummarylist.clear()
-    pkt_list.clear()
-    alert_list.clear()  # Réinitialiser les alertes
-
-    def capture():
-        while updatepklist:
-            try:
-                scp.sniff(prn=pkt_process, iface=capiface, filter=filter_expression, store=0)
-            except Exception as e:
-                print(f"Capture error: {e}")
-                continue
-
-    sniffthread = threading.Thread(target=capture, daemon=True)
-    sniffthread.start()
-
+# Détection de scans
 alerted_ips = {}
-# Variables globales pour la détection des scans
 scan_attempts = defaultdict(list)
 SYN_THRESHOLD = 20
 FIN_THRESHOLD = 5
 NULL_THRESHOLD = 5
 XMAS_THRESHOLD = 5
-TIME_WINDOW = 20 # Fenêtre de temps pour détecter des multiples scans
+TIME_WINDOW = 20          # fenêtre de détection, en secondes
+PURGE_EVERY = 1_000       # paquets entre deux purges des tables de détection
+_purge_counter = 0
+_packet_uid = 0
+_pkt_limit_warned = False
 
-def display_alert(message, src_ip):
-    current_time = time.time()
-    if src_ip != get_host_ip(capiface):
-        # Si l'IP a été alertée récemment, ignorer la nouvelle alerte
-        if src_ip in alerted_ips and current_time - alerted_ips[src_ip] < TIME_WINDOW:
-            return
+# Cache de l'adresse IP locale : on n'interroge psutil qu'une fois par iface.
+_host_ip_cache = {}
 
-        alert_list.append(message)
-        window["-alerts-"].update(values=alert_list, scroll_to_index=len(alert_list))
-        # Mettre à jour le timestamp de la dernière alerte pour cette IP
-        alerted_ips[src_ip] = current_time
+
+# ---------------------------------------------------------------------------
+# Utilitaires
+# ---------------------------------------------------------------------------
+def resize_image(image_path, new_width, new_height):
+    """Redimensionne le logo et renvoie le chemin du fichier produit."""
+    image = Image.open(image_path)
+    image = image.resize((new_width, new_height))
+    image.save(str(config.BASE_DIR / "resized_image.png"))
+    return str(config.BASE_DIR / "resized_image.png")
+
+
+def get_host_ip(interface):
+    """Adresse IPv4 d'une interface, ou ``None`` si elle n'en a pas."""
+    for address in psutil.net_if_addrs().get(interface, []):
+        if address.family == socket.AF_INET:
+            return address.address
+    return None
+
+
+def _host_ip(interface):
+    """Version mise en cache de :func:`get_host_ip`."""
+    if interface not in _host_ip_cache:
+        _host_ip_cache[interface] = get_host_ip(interface)
+    return _host_ip_cache[interface]
+
+
+def add_log(message):
+    """Journalise et transmet le message à l'interface. Thread-safe."""
+    logger.info(message)
+    ui_queue.put(("log", f"{datetime.now():%Y-%m-%d %H:%M:%S} - {message}"))
+
+
+# ---------------------------------------------------------------------------
+# Interfaces réseau et interface graphique
+# ---------------------------------------------------------------------------
+if platform.system() == "Windows":
+    import scapy.arch.windows as scpwinarch
+
+    ifaces = [
+        str(x["name"])
+        for x in scpwinarch.get_windows_if_list()
+        if len(str(x["name"])) <= 26
+    ]
+else:
+    ifaces = get_if_list()
+
+if not ifaces:
+    sg.popup_error(
+        "Aucune interface réseau détectée.\n"
+        "Vérifiez les droits d'administration et l'installation de Npcap/libpcap.",
+        title="Ōkami",
+    )
+    raise SystemExit(1)
+
+# Interface par défaut : celle de okami.conf si elle existe, sinon la première.
+capiface = config.interface if config.interface in ifaces else ifaces[0]
+
+# Logo (chemins absolus : l'application fonctionne quel que soit le dossier
+# depuis lequel elle est lancée).
+logo_source = config.BASE_DIR / "assets" / "logo-7.png"
+if logo_source.exists():
+    logo_file = resize_image(logo_source, 110, 110)
+else:
+    logo_file = ""
+
+sg.theme("DarkGrey15")
+
+menu_def = [
+    ["&File", ["&Open", "&Save::savekey", "---", "&Properties", "E&xit"]],
+    ["&Help", ["&À propos de Okami"]],
+]
+
+logo_element = (
+    sg.Image(filename=logo_file, pad=((70, 0), 0))
+    if logo_file
+    else sg.Text("", pad=((70, 0), 0))
+)
+
+layout = [
+    [sg.Menu(menu_def)],
+    [
+        sg.Text("Interface:", font=("Helvetica Bold", 10)),
+        sg.Combo(
+            values=ifaces,
+            readonly=True,
+            key="-COMBO-",
+            enable_events=True,
+            default_value=capiface,
+            text_color="#f3f3f3",
+        ),
+        sg.Text("BPF Filters:", pad=((20, 0), 0)),
+        sg.Input(
+            key="-FILTERED-",
+            size=(70, 10),
+            font=("Helvetica", 13),
+            default_text="",
+            text_color="#f3f3f3",
+        ),
+        sg.Button(
+            "Apply",
+            key="-apply-",
+            button_color=("#f3f3f3", "#0a85d9"),
+            size=(10, None),
+            font=("Helvetica Bold", 11),
+        ),
+        logo_element,
+    ],
+    [
+        sg.Button("Start Capture", key="-startcap-", button_color=("#f3f3f3", "#0a85d9")),
+        sg.Button("Stop Capture", key="-stopcap-", disabled=True),
+        sg.Button("Save Capture", key="-savepcap-", disabled=True),
+    ],
+    [
+        sg.Text("ALL PACKETS", font=("Helvetica Bold", 14), size=(52, None), justification="left"),
+        sg.Text(
+            "ALERT PACKETS",
+            font=("Helvetica Bold", 14),
+            pad=((237, 0), 0),
+            size=(70, None),
+            justification="left",
+        ),
+    ],
+    [
+        sg.Listbox(
+            key="-pktsall-",
+            size=(88, 20),
+            font=("Helvetica", 12),
+            values=[],
+            enable_events=True,
+            text_color="#0a85d9",
+        ),
+        sg.Listbox(
+            key="-alerts-",
+            size=(80, 20),
+            font=("Helvetica", 12),
+            values=[],
+            enable_events=True,
+            text_color="red",
+        ),
+    ],
+    [
+        sg.Canvas(key="-CANVAS-"),
+        sg.Listbox(
+            key="-logs-",
+            size=(115, 30),
+            font=("Helvetica", 9),
+            values=[],
+            enable_events=True,
+            text_color="white",
+        ),
+    ],
+    [
+        sg.Text(
+            "Prêt.",
+            key="-STATUS-",
+            font=("Helvetica", 10),
+            text_color="#f3f3f3",
+            expand_x=True,
+        )
+    ],
+]
+
+window = sg.Window(
+    "Ōkami",
+    layout,
+    icon=str(config.BASE_DIR / "assets" / "logo.ico"),
+    finalize=True,
+    location=(0, 0),
+)
+window.TKroot.geometry("1480x950")
+
+add_log(f"Okami démarré — journal : {config.log_dir}")
+if config.webhook_url:
+    add_log("Alertes Discord activées (webhook lu dans okami.conf).")
+else:
+    add_log("Aucun webhook dans okami.conf : alertes locales uniquement.")
+
+
+# ---------------------------------------------------------------------------
+# Traitement des paquets (exécuté dans la thread de capture)
+# ---------------------------------------------------------------------------
+def _count_protocol(pkt):
+    if pkt.haslayer(scp.TCP):
+        proto_counts["TCP"] += 1
+    elif pkt.haslayer(scp.UDP):
+        proto_counts["UDP"] += 1
+    elif pkt.haslayer(scp.ICMP):
+        proto_counts["ICMP"] += 1
+    else:
+        proto_counts["Other"] += 1
+
+
+def pkt_process(pkt):
+    """Callback Scapy : range le paquet et lance les détections."""
+    global _packet_uid, packets_version, packets_total, _pkt_limit_warned
+
+    _packet_uid += 1
+    summary = pkt.summary()
+    line = f"[{_packet_uid:06d}] {summary} - {datetime.now():%d/%m/%Y %H:%M:%S}"
+
+    with packets_lock:
+        if len(packets) == MAX_PACKETS and not _pkt_limit_warned:
+            _pkt_limit_warned = True
+            # Déclaré ici puis affiché par l'interface (voir pump_ui).
+            ui_queue.put(
+                ("log", f"{datetime.now():%Y-%m-%d %H:%M:%S} - "
+                        f"Limite de {MAX_PACKETS} paquets atteinte : "
+                        "les plus anciens sont écartés (l'export .pcap sera tronqué).")
+            )
+        packets.append((_packet_uid, line, pkt))
+        packets_version += 1
+    packets_total += 1
+
+    _count_protocol(pkt)
+    detect_scans(pkt)
+
+
+# ---------------------------------------------------------------------------
+# Détection de scans
+# ---------------------------------------------------------------------------
+def display_alert(message, src_ip, dst_ip):
+    """Ajoute l'alerte à l'interface et la transmet à Discord (sans bloquer)."""
+    now = time.time()
+    if src_ip == _host_ip(active_iface):
+        return  # nos propres paquets ne sont pas une intrusion
+
+    last = alerted_ips.get(src_ip)
+    if last is not None and now - last < TIME_WINDOW:
+        return  # déjà signalée il y a moins de TIME_WINDOW secondes
+
+    alerted_ips[src_ip] = now
+    ui_queue.put(("alert", message))
+    add_log(message)
+    alert_messages_sender.send_message(src_ip, dst_ip)
+
+
+def _purge_detection_tables(now):
+    """Oublie les IPs et les tentatives trop vieilles (mémoire bornée)."""
+    for ip in [ip for ip, ts in alerted_ips.items() if now - ts > TIME_WINDOW]:
+        del alerted_ips[ip]
+    for ip in [
+        ip
+        for ip, attempts in scan_attempts.items()
+        if not attempts or now - attempts[-1][1] > TIME_WINDOW
+    ]:
+        del scan_attempts[ip]
 
 
 def detect_scans(pkt):
-    global scan_attempts
+    """Détecte les scans SYN, FIN, NULL et XMAS (fenêtre glissante)."""
+    global _purge_counter
+
+    if not pkt.haslayer(scp.IP):
+        return
+
+    src_ip = pkt[scp.IP].src
+    dst_ip = pkt[scp.IP].dst
     current_time = time.time()
 
-    if pkt.haslayer(scp.IP):
-        src_ip = pkt[scp.IP].src
+    if pkt.haslayer(scp.TCP):
+        flags = pkt[scp.TCP].flags
 
         # DÉTECTION SYN
-        if pkt.haslayer(scp.TCP) and pkt[scp.TCP].flags == 'S':
-            scan_attempts[src_ip].append(('SYN', current_time))
-            syn_attempts = [t for t in scan_attempts[src_ip] if t[0] == 'SYN' and current_time - t[1] <= TIME_WINDOW]
-            if len(syn_attempts) >= SYN_THRESHOLD:
-                alert_message = f"[ALERTE] Scan SYN détecté de {src_ip} et signalé "+datetime.now().strftime("%d/%m/%Y %H:%M:%S")
-                #alert_message = f"[ALERTE] Scan SYN détecté de {src_ip} avec {len(syn_attempts)} tentatives SYN."
-                display_alert(alert_message, src_ip)
-                #alert_messages_sender.send_message()
+        if flags == "S":
+            scan_attempts[src_ip].append(("SYN", current_time))
+            attempts = [
+                t for t in scan_attempts[src_ip]
+                if t[0] == "SYN" and current_time - t[1] <= TIME_WINDOW
+            ]
+            if len(attempts) >= SYN_THRESHOLD:
+                display_alert(
+                    f"[ALERTE] Scan SYN détecté de {src_ip} et signalé "
+                    + datetime.now().strftime("%d/%m/%Y %H:%M:%S"),
+                    src_ip,
+                    dst_ip,
+                )
+
         # DÉTECTION FIN
-        elif pkt.haslayer(scp.TCP) and pkt[scp.TCP].flags == 'F':
-            scan_attempts[src_ip].append(('FIN', current_time))
-            fin_attempts = [t for t in scan_attempts[src_ip] if t[0] == 'FIN' and current_time - t[1] <= TIME_WINDOW]
-            if len(fin_attempts) >= FIN_THRESHOLD:
-                alert_message = f"[ALERTE] Scan FIN détecté de {src_ip} avec {len(fin_attempts)} tentatives FIN."
-                display_alert(alert_message, src_ip)
+        elif flags == "F":
+            scan_attempts[src_ip].append(("FIN", current_time))
+            attempts = [
+                t for t in scan_attempts[src_ip]
+                if t[0] == "FIN" and current_time - t[1] <= TIME_WINDOW
+            ]
+            if len(attempts) >= FIN_THRESHOLD:
+                display_alert(
+                    f"[ALERTE] Scan FIN détecté de {src_ip} avec {len(attempts)} tentatives FIN.",
+                    src_ip,
+                    dst_ip,
+                )
 
         # DÉTECTION NULL
-        elif pkt.haslayer(scp.TCP) and pkt[scp.TCP].flags == 0:
-            scan_attempts[src_ip].append(('NULL', current_time))
-            null_attempts = [t for t in scan_attempts[src_ip] if t[0] == 'NULL' and current_time - t[1] <= TIME_WINDOW]
-            if len(null_attempts) >= NULL_THRESHOLD:
-                alert_message = f"[ALERTE] Scan NULL détecté de {src_ip} avec {len(null_attempts)} tentatives NULL."
-                display_alert(alert_message, src_ip)
+        elif flags == 0:
+            scan_attempts[src_ip].append(("NULL", current_time))
+            attempts = [
+                t for t in scan_attempts[src_ip]
+                if t[0] == "NULL" and current_time - t[1] <= TIME_WINDOW
+            ]
+            if len(attempts) >= NULL_THRESHOLD:
+                display_alert(
+                    f"[ALERTE] Scan NULL détecté de {src_ip} avec {len(attempts)} tentatives NULL.",
+                    src_ip,
+                    dst_ip,
+                )
 
-        # DÉTECTION XMAS
-        elif pkt.haslayer(scp.TCP) and pkt[scp.TCP].flags == 0x29:  # FIN + PSH + URG
-            scan_attempts[src_ip].append(('XMAS', current_time))
-            xmas_attempts = [t for t in scan_attempts[src_ip] if t[0] == 'XMAS' and current_time - t[1] <= TIME_WINDOW]
-            if len(xmas_attempts) >= XMAS_THRESHOLD:
-                alert_message = f"[ALERTE] Scan XMAS détecté de {src_ip} avec {len(xmas_attempts)} tentatives XMAS."
-                display_alert(alert_message, src_ip)
+        # DÉTECTION XMAS (FIN + PSH + URG)
+        elif flags == 0x29:
+            scan_attempts[src_ip].append(("XMAS", current_time))
+            attempts = [
+                t for t in scan_attempts[src_ip]
+                if t[0] == "XMAS" and current_time - t[1] <= TIME_WINDOW
+            ]
+            if len(attempts) >= XMAS_THRESHOLD:
+                display_alert(
+                    f"[ALERTE] Scan XMAS détecté de {src_ip} avec {len(attempts)} tentatives XMAS.",
+                    src_ip,
+                    dst_ip,
+                )
 
-        # Nettoyage des anciennes tentatives
-        scan_attempts[src_ip] = [attempt for attempt in scan_attempts[src_ip] if
-                                 current_time - attempt[1] <= TIME_WINDOW]
+        # Nettoyage des tentatives hors fenêtre pour cette IP
+        scan_attempts[src_ip] = [
+            attempt for attempt in scan_attempts[src_ip]
+            if current_time - attempt[1] <= TIME_WINDOW
+        ]
 
-
-# Fonction pour mettre à jour et afficher les statistiques
-def show_stats():
-    protocols = {"TCP": 0, "UDP": 0, "ICMP": 0, "Other": 0}
-    for pkt in pkt_list:
-        if pkt.haslayer(scp.TCP):
-            protocols["TCP"] += 1
-        elif pkt.haslayer(scp.UDP):
-            protocols["UDP"] += 1
-        elif pkt.haslayer(scp.ICMP):
-            protocols["ICMP"] += 1
-        else:
-            protocols["Other"] += 1
-
-    # Création du graphique
-    plt.figure(figsize=(10, 6))
-    plt.bar(protocols.keys(), protocols.values(), color=['blue', 'green', 'red', 'purple'])
-    plt.title('Packet Distribution by Protocol')
-    plt.xlabel('Protocol')
-    plt.ylabel('Number of Packets')
-    plt.show()
+    _purge_counter += 1
+    if _purge_counter >= PURGE_EVERY:
+        _purge_counter = 0
+        _purge_detection_tables(current_time)
 
 
-# Boucle principale de l'interface graphique
-while True:
-    event, values = window.read()
+# ---------------------------------------------------------------------------
+# Capture de paquets (thread unique, créée à la première demande)
+# ---------------------------------------------------------------------------
+def _capture_loop():
+    """
+    Tant qu'une capture est demandée, capture par tranches d'une seconde.
 
-    if event in (sg.WIN_CLOSED, 'Exit'):
-        break
+    Le ``timeout`` de sniff garantit que l'arrêt est pris en compte en moins
+    d'une seconde, même sur une interface silencieuse — et évite d'avoir
+    deux threads de capture si l'utilisateur relance vite.
+    """
+    global capture_wanted
+    errors = 0
 
-    if event == "-showstats-":
-        if len(pktsummarylist) > 0:
-            show_stats()  # Afficher les statistiques lorsque l'utilisateur clique sur "Show Stats"
-        else:
-            sg.popup("Aucune Statistique,\ncar pas de paquet disponible", title="Pas de Statistique")
+    while True:
+        if not capture_wanted:
+            time.sleep(0.2)
+            continue
 
-    if event == "-COMBO-":
-        capiface = values['-COMBO-']
-    if event == "-apply-":
-        filter_expression = values['-FILTERED-']
+        iface, bpf = active_iface, active_filter
+        try:
+            scp.sniff(
+                prn=pkt_process,
+                iface=iface,
+                filter=bpf,
+                store=0,
+                timeout=SNIFF_TIMEOUT,
+            )
+            errors = 0
+        except Exception as exc:
+            errors += 1
+            reason = str(exc).lower()
+            hint = ""
+            if "adapter" in reason or "permission" in reason or "denied" in reason:
+                hint = " → vérifiez les droits administrateur et Npcap/libpcap."
+            add_log(f"Erreur de capture sur « {iface} » : {exc}{hint}")
+            if errors >= MAX_SNIFF_ERRORS:
+                capture_wanted = False
+                add_log("Capture interrompue : trop d'erreurs consécutives.")
+                ui_queue.put(("stopped", None))
+                errors = 0
+                continue
+            time.sleep(1)
 
-    if event == "-savepcap-":
-        if len(pktsummarylist) > 0:
-            file_path = sg.popup_get_file('Save as', save_as=True, no_window=True,
-                                          default_path="C:/Users/porgo/Okami-capture_" + datetime.now().strftime("%d-%m-%Y_%H-%M-%S"),
-                                          default_extension='.pcap')
-            if file_path:
-                scp.wrpcap(file_path, pkt_list)
-        else:
-            sg.popup("Sauvegarde impossible,\naucun paquet disponible", title="OK")
 
-    if event == "-startcap-":
-        window['-startcap-'].update(button_color=('#f3f3f3', '#606060'), disabled=True)
-        window['-stopcap-'].update(button_color=('#f3f3f3', '#d60000'), disabled=False)
-        window['-savepcap-'].update(disabled=True)
-        window['-COMBO-'].update(disabled=True)
-        print("Start on", capiface)
-        start_capture()
-        while True:
-            event, values = window.read(timeout=10)
-            if event == "-stopcap-":
-                window['-startcap-'].update(button_color=('#f3f3f3', '#2e4499'), disabled=False)
-                window['-stopcap-'].update(button_color=('#f3f3f3', '#606060'), disabled=True)
-                window['-savepcap-'].update(button_color=('#f3f3f3', '#599e5e'), disabled=False)
-                window['-COMBO-'].update(disabled=False)
-                print("Stop")
-                updatepklist = False
-                break
-            if event == sg.TIMEOUT_EVENT:
-                window["-pktsall-"].update(values=pktsummarylist, scroll_to_index=len(pktsummarylist))
-                window["-alerts-"].update(values=alert_list, scroll_to_index=len(alert_list))
+def _ensure_sniffer():
+    """Crée la thread de capture si elle n'existe pas encore."""
+    global capture_thread
+    if capture_thread is None or not capture_thread.is_alive():
+        capture_thread = threading.Thread(
+            target=_capture_loop, name="okami-sniffer", daemon=True
+        )
+        capture_thread.start()
 
-    if event == "-pktsall-" and values["-pktsall-"]:
-        selected_packet_index = pktsummarylist.index(values["-pktsall-"][0])
-        packet_details = pkt_list[selected_packet_index].show(dump=True)
-        sg.popup_scrolled(packet_details, title="Packet Details", size=(80, 20))
 
-window.close()
+def start_capture(iface, bpf_filter):
+    """Remet l'état à zéro et démarre la capture sur l'interface donnée."""
+    global capture_wanted, active_iface, active_filter
+    global packets_version, packets_total, _pkt_limit_warned, _purge_counter
 
+    with packets_lock:
+        packets.clear()
+        packets_version += 1  # force le rafraîchissement de la listbox
+    alert_list.clear()
+    log_list.clear()
+    proto_counts.update({"TCP": 0, "UDP": 0, "ICMP": 0, "Other": 0})
+    scan_attempts.clear()
+    alerted_ips.clear()
+
+    packets_total = 0
+    _pkt_limit_warned = False
+    _purge_counter = 0
+    active_iface = iface
+    active_filter = bpf_filter
+    capture_wanted = True
+
+    _ensure_sniffer()
+    add_log(
+        f"Capture démarrée sur « {iface} »"
+        + (f" (filtre BPF : {bpf_filter})" if bpf_filter else "")
+    )
+
+
+def stop_capture():
+    """Demande l'arrêt de la capture (retour immédiat, pas de blocage)."""
+    global capture_wanted
+    if not capture_wanted:
+        return
+    capture_wanted = False
+    add_log("Capture arrêtée.")
+
+
+# ---------------------------------------------------------------------------
+# Interface : application des messages et rafraîchissement
+# ---------------------------------------------------------------------------
+def apply_capture_ui(active):
+    """Passe l'interface en mode capture (True) ou arrêt (False)."""
+    window["-startcap-"].update(
+        button_color=("#f3f3f3", "#606060" if active else "#2e4499"),
+        disabled=active,
+    )
+    window["-stopcap-"].update(
+        button_color=("#f3f3f3", "#d60000" if active else "#606060"),
+        disabled=not active,
+    )
+    window["-savepcap-"].update(disabled=active)
+    window["-COMBO-"].update(disabled=active)
+    window["-FILTERED-"].update(disabled=active)
+    window["-apply-"].update(disabled=active)
+
+
+def pump_ui():
+    """Applique à l'interface les messages produits par la thread de capture."""
+    global _logs_dirty, _alerts_dirty, capture_wanted
+
+    while True:
+        try:
+            kind, payload = ui_queue.get_nowait()
+        except queue.Empty:
+            return
+
+        if kind == "log":
+            log_list.append(payload)
+            _logs_dirty = True
+        elif kind == "alert":
+            alert_list.append(payload)
+            _alerts_dirty = True
+        elif kind == "stopped":
+            # La capture s'est arrêtée d'elle-même (erreur) : on resynchronise.
+            capture_wanted = False
+            apply_capture_ui(False)
+
+
+def _status_text():
+    with packets_lock:
+        kept = len(packets)
+    state = "● Capture en cours" if capture_wanted else "○ En attente"
+    text = (
+        f"{state}  |  Interface : {active_iface or capiface}  |  "
+        f"Paquets : {packets_total} capturés / {kept} conservés "
+        f"(limite {MAX_PACKETS})"
+    )
+    if kept >= MAX_PACKETS:
+        text += "  |  ⚠ mémoire saturée : les plus anciens paquets sont écartés"
+    return text
+
+
+def refresh_display():
+    """Met à jour les listes et la barre d'état (uniquement si nécessaire)."""
+    global _logs_dirty, _alerts_dirty, visible_packets, _seen_version
+
+    # Paquets : reconstruit la liste seulement quand un paquet est arrivé.
+    with packets_lock:
+        changed = packets_version != _seen_version
+        if changed:
+            _seen_version = packets_version
+            visible_packets = list(packets)[-MAX_VISIBLE:]
+
+    if changed:
+        window["-pktsall-"].update(
+            values=[line for _, line, _ in visible_packets],
+            scroll_to_index=len(visible_packets) - 1,
+        )
+
+    if _alerts_dirty:
+        _alerts_dirty = False
+        window["-alerts-"].update(
+            values=list(alert_list), scroll_to_index=len(alert_list) - 1
+        )
+
+    if _logs_dirty:
+        _logs_dirty = False
+        window["-logs-"].update(
+            values=list(log_list), scroll_to_index=len(log_list) - 1
+        )
+
+    window["-STATUS-"].update(_status_text())
+
+
+_seen_version = -1
+
+
+# ---------------------------------------------------------------------------
+# Graphique temps réel
+# ---------------------------------------------------------------------------
+def update_graph(i):
+    """Recalcul du diagramme en barres (lecture O(1) des compteurs)."""
+    plt.cla()
+    plt.bar(proto_counts.keys(), proto_counts.values(),
+            color=["blue", "green", "red", "purple"])
+    plt.title("Packet Distribution by Protocol", color="white")
+    plt.xlabel("Protocol", color="white")
+    plt.ylabel("Number of Packets", color="white")
+
+
+fig, ax = plt.subplots()
+fig.patch.set_facecolor("#282828")
+ax.set_facecolor("#1e1e1e")
+ax.tick_params(axis="x", colors="white")
+ax.tick_params(axis="y", colors="white")
+ani = animation.FuncAnimation(
+    fig, update_graph, interval=1000, cache_frame_data=False
+)
+
+
+def draw_figure(canvas, figure):
+    figure_canvas_agg = FigureCanvasTkAgg(figure, canvas)
+    figure_canvas_agg.draw()
+    figure_canvas_agg.get_tk_widget().pack(side="top", fill="both", expand=1)
+    return figure_canvas_agg
+
+
+draw_figure(window["-CANVAS-"].TKCanvas, fig)
+
+
+# ---------------------------------------------------------------------------
+# Boucle principale : une seule boucle, aucun blocage imbriqué
+# ---------------------------------------------------------------------------
+def run():
+    """Boucle d'événements de l'application (exécutée uniquement en direct)."""
+    global capiface
+
+    while True:
+        event, values = window.read(timeout=UI_REFRESH_MS)
+
+        if event in (sg.WIN_CLOSED, "Exit"):
+            break
+
+        if event == "-COMBO-":
+            capiface = values["-COMBO-"]
+
+        elif event == "-apply-":
+            bpf = values["-FILTERED-"]
+            add_log(
+                "Filtre BPF enregistré"
+                + (f" : {bpf}" if bpf else " (aucun)")
+                + (" — appliqué au prochain démarrage." if capture_wanted else ".")
+            )
+
+        elif event == "-startcap-":
+            apply_capture_ui(True)
+            start_capture(capiface, values["-FILTERED-"])
+
+        elif event == "-stopcap-":
+            apply_capture_ui(False)
+            stop_capture()
+
+        elif event == "-savepcap-":
+            with packets_lock:
+                to_save = [pkt for _, _, pkt in packets]
+            if not to_save:
+                sg.popup("Sauvegarde impossible,\naucun paquet disponible", title="OK")
+            else:
+                default_path = str(
+                    config.pcap_dir
+                    / f"Okami-capture_{datetime.now():%d-%m-%Y_%H-%M-%S}.pcap"
+                )
+                file_path = sg.popup_get_file(
+                    "Save as",
+                    save_as=True,
+                    no_window=True,
+                    default_path=default_path,
+                    default_extension=".pcap",
+                )
+                if file_path:
+                    try:
+                        scp.wrpcap(file_path, to_save)
+                        add_log(
+                            f"Capture sauvegardée : {file_path} ({len(to_save)} paquets)"
+                        )
+                        if len(to_save) < packets_total:
+                            add_log(
+                                f"Attention : {packets_total - len(to_save)} paquets "
+                                "antérieurs à la limite mémoire non inclus."
+                            )
+                    except Exception as exc:
+                        sg.popup_error(
+                            f"Échec de la sauvegarde :\n{exc}", title="Ōkami"
+                        )
+                        add_log(f"Échec de sauvegarde : {exc}")
+
+        elif event == "-pktsall-" and values["-pktsall-"]:
+            selected = values["-pktsall-"][0]
+            packet = next(
+                (pkt for _, line, pkt in visible_packets if line == selected), None
+            )
+            if packet is None:
+                add_log("Paquet expiré (liste rafraîchie) : détail indisponible.")
+            else:
+                sg.popup_scrolled(
+                    packet.show(dump=True), title="Packet Details", size=(80, 20)
+                )
+
+        elif event == "À propos de Okami":
+            sg.popup(
+                "Ōkami — IDS assisté par intelligence artificielle\n\n"
+                f"Configuration : {config.CONFIG_FILE}\n"
+                f"Journal       : {config.log_dir}\n"
+                f"Sauvegardes   : {config.pcap_dir}\n"
+                f"Administrateur: {config.admin_name or '-'}",
+                title="À propos de Ōkami",
+            )
+
+        # Chaque itération : on applique les messages reçus puis on rafraîchit.
+        pump_ui()
+        refresh_display()
+
+    stop_capture()
+    try:
+        ani.event_source.stop()
+    except Exception:
+        pass
+    window.close()
+
+
+if __name__ == "__main__":
+    run()

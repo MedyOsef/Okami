@@ -1,0 +1,184 @@
+# ROADMAP — Ōkami
+
+> IDS en Python assisté par intelligence artificielle.
+> Ce document fait le point sur l'existant, puis propose des évolutions
+> classées par valeur ajoutée et par effort.
+
+---
+
+## 1. État des lieux
+
+### ✅ Réalisé
+
+**Fondations**
+- `config.py` : lecture unique d'`okami.conf`, chemins adaptés à l'OS
+  (fini `/var/log/okami` sous Windows), journal UTF-8.
+- `requirements.txt` : dépendances réelles du projet, documentées.
+- `.gitignore` : `__pycache__/`, `*.pyc`, artefacts générés, secrets.
+
+**Fiabilité (`okami.py`)**
+- La thread de capture ne touche plus à Tkinter : messages via `ui_queue`,
+  appliqués par la boucle principale (`pump_ui` / `refresh_display`).
+  → plus de plantage aléatoire lié aux mises à jour multi-threads.
+- Une **seule** boucle d'événements (la boucle imbriquée « Start/Stop » a
+  disparu) : tous les boutons restent utilisables pendant la capture.
+- Mémoire bornée : `deque(maxlen=…)` pour les paquets (20 000), les alertes
+  et les logs (500). Aucune croissance infinie sur capture longue.
+- Une seule thread de capture, arrêt propre en moins d'une seconde
+  (`sniff(timeout=1)`) : impossible d'avoir deux sniffers superposés.
+- Le graphe lit des compteurs O(1) au lieu de recalculer tous les paquets
+  chaque seconde.
+- Plus d'écriture fichier ni de mise à jour d'interface par paquet.
+- Alerte Discord **asynchrone** (thread dédiée, `timeout=10 s`) : la capture
+  n'est plus bloquée par le réseau.
+- Filtre BPF et interface réactifs, purge périodique des tables de détection
+  (`scan_attempts`, `alerted_ips`).
+- Interface par défaut sécurisée (plus d'`IndexError` sur `ifaces[1]`),
+  chemins du logo/icône/PCAP absolus (fonctionne quel que soit le CWD).
+
+### ⚠️ Dette technique restante
+
+| # | Élément | Risque | Effort |
+|---|---------|--------|--------|
+| D1 | **Webhook Discord en clair** dans `okami.conf` **et** dans l'historique git | Secret compromis : à régénérer | Faible |
+| D2 | `xgboost` **absent du venv** → `joblib.load('model/xgboost_model.pkl')` échoue | Le modèle ne se charge pas | Faible |
+| D3 | Le notebook d'entraînement (`nsl-kdd/traning.ipynb`) est **gitignoré** | Source du modèle non versionnée | Faible |
+| D4 | Fichiers morts : `main.py`, `logs.py`, `test.py`, `test3.py`, `trash.py` (dont 2 cassés) | Confusion, imports piégés | Faible |
+| D5 | `__pycache__/*.pyc` versionnés dans git | Bruit dans les diffs | Faible |
+| D6 | `PySimpleGUI==5.0.6` : licence **commerciale** | Risque juridique si diffusion | Moyen |
+| D7 | `scapy==2.6.0rc1` : release candidate | Instabilité possible | Faible |
+| D8 | Paquet `discordwebhook==1.0.3` en doublon de `discord-webhook` | Incohérence / squatting à vérifier | Faible |
+| D9 | Logique métier mélangée à la GUI (tout dans `okami.py`) | Non testable | Élevé |
+| D10 | Aucun test, aucun CI, README minimal | Régressions silencieuses | Moyen |
+
+---
+
+## 2. Évolutions proposées
+
+### Lot 3 — Intelligence artificielle ⭐ *valeur différenciante*
+
+C'est **le** lot qui rend le « propulsé par IA » du README vrai aujourd'hui.
+`xgboost_model.py` charge le modèle… mais rien ne l'appelle.
+
+**Architecture proposée : `okami/ml.py`**
+
+```
+paquets → FlowFeatureExtractor → vecteur de features → XGBoost → (label, proba)
+                ↑ agrégation par flux 5-tuple + fenêtre glissante
+```
+
+1. **Installer `xgboost`** (voir D2) et vérifier le chargement des deux pickles.
+2. **Extraction de features** : le modèle est entraîné sur NSL-KDD (41
+   features « connectivity-based »). Deux approches :
+   - *Rapide* : sous-ensemble calculable en temps réel (durée du flux,
+     nombre de paquets/ octets, ratio SYN/ACK, port de destination,
+     protocole, flags, taux de paquets par seconde).
+   - *Robuste* : reconstruction complète des 41 features NSL-KDD à partir
+     d'une fenêtre glissante — à valider contre le notebook.
+3. **Inférence** : par flux, toutes les N secondes ou tous les M paquets
+   (pas par paquet : coût CPU).
+4. **Interface** : colonne/badge `ML` dans *ALL PACKETS* + panneau dédié
+   « Menaces détectées par l'IA » avec le score de confiance.
+5. **Alerte** : envoi Discord enrichi (`label`, `probabilité`, `flux`),
+   distinct de l'alerte « règle ».
+6. **Config** : `ml_threshold = 0.85`, `ml_enabled = true` dans `okami.conf`.
+7. **Évaluation** : matrice de confusion sur `KDDTest+`, courbe PR,
+   export du rapport ; script `training/train.py` qui remplace le notebook.
+
+> ⚠️ **Point d'attention** : un modèle entraîné sur NSL-KDD appliqué à du
+> trafic réel produit souvent du faux positif. Prévoir un mode « observation »
+> (affichage sans alerte) avant d'activer les notifications.
+
+---
+
+### Lot 4 — Sécurité et secrets *(à faire en priorité, ~1 h)*
+
+1. **Régénérer le webhook Discord** : il est dans l'historique git, il est
+   perdu même après modification du fichier.
+2. Versionner `okami.conf.example` (sans secret), ignorer `okami.conf`.
+3. Priorité de lecture : variable d'environnement `OKAMI_WEBHOOK_URL`
+   > `okami.conf`.
+4. Supprimer le doublon `discordwebhook` (D8) après vérification.
+5. Détection des droits insuffisants → message clair
+   « relancer en administrateur » (Npcap l'exige).
+
+---
+
+### Lot 5 — Architecture et qualité
+
+- Découper en package : `okami/core` (capture, état), `okami/detection`
+  (règles), `okami/ml`, `okami/ui` (PySimpleGUI), `okami/alerting`.
+- La logique métier devient importable **sans ouvrir de fenêtre** → `pytest`.
+- Tests ciblés : détection SYN/FIN/NULL/XMAS sur paquets synthétiques,
+  bornage mémoire, lecture de config, extraction de features.
+- CI GitHub Actions : `ruff` + `mypy` + `pytest`.
+- Supprimer les fichiers morts (D4) et enrichir le README
+  (installation, captures d'écran, GIF de démonstration).
+
+---
+
+### Lot 6 — Détection élargie
+
+- **Scan UDP** (UDP NULL / UDP scan) et **balayage ICMP** (ping sweep).
+- **Floods** : SYN flood, UDP flood, ICMP flood (détection par *tax* de
+  paquets/s sur une fenêtre, pas seulement par comptage cumulé).
+- **Découverte d'hôte** (arping, port 0).
+- **Désynchronisation TCP** (paquets anormaux : flags invalides, paquets
+  hors état de connexion).
+- **Règles configurables** : passer les seuils (`SYN_THRESHOLD`, …) dans
+  `okami.conf` ou un fichier de règles YAML, au lieu des constantes en dur.
+- **Score d'attaquant** : corréler les alertes par IP (fenêtre longue) pour
+  remonter un « top des sources suspectes ».
+- *(Optionnel, à encadrer)* mode actif : bannissement automatique de l'IP
+  via `netsh advfirewall` / `iptables`, avec liste blanche et mode « simulation ».
+
+---
+
+### Lot 7 — Restitution et persistance
+
+- **Base SQLite** des alertes : historique horodaté, requêtes, export CSV/JSON.
+- **Rapport quotidien** envoyé sur Discord (synthèse : X alertes, top IP, top protocole).
+- **Tableau de bord** : trafic/s, top protocoles, top sources, uptime.
+- Notifications multiples : Discord / Telegram / Slack / e-mail.
+- **Rotation des PCAP** : écrire sur disque en continu (fichiers de 100 Mo)
+  au lieu de tout garder en mémoire → capture illimitée.
+
+---
+
+### Lot 8 — Performances et robustesse
+
+- Listbox → widget virtuel (`sg.Table` ou `ttk.Treeview`) : défilement de
+  dizaines de milliers de lignes sans reconstruction complète.
+- Échantillonnage automatique au-delà d'un seuil de paquets/s.
+- Capture multi-interfaces simultanée.
+- Watchdog de la thread de capture (détection d'arrêt involontaire + redémarrage).
+- Mesure : temps de traitement par paquet, file d'attente, mémoire (affiché
+  dans la barre d'état).
+
+---
+
+### Lot 9 — Packaging et distribution
+
+- `pyproject.toml` + point d'entrée `okami` (installation `pipx install .`).
+- Exécutable autonome via **PyInstaller** (avec les assets et le modèle).
+- Vérifier la licence PySimpleGUI 5 (D6) → bascule possible sur
+  **FreeSimpleGUI** (fork gratuit, API quasi identique).
+- Passer Scapy en version stable (D7).
+- Documentation : architecture, captures d'écran, guide de contribution.
+
+---
+
+## 3. Ordre de travail suggéré
+
+| Priorité | Lot | Pourquoi |
+|---|---|---|
+| 🔴 1 | **4 — Sécurité** | Secret compromis, ~1 h, risque réel |
+| 🔴 2 | **3 — IA** | Raison d'être du projet, gros impact démo |
+| 🟠 3 | **5 — Architecture + tests** | Détecte les régressions avant d'aller loin |
+| 🟠 4 | **6 — Détection élargie** | Couverture réelle d'un IDS |
+| 🟡 5 | **7 — Persistance / rapports** | Utile en usage réel |
+| 🟡 6 | **8 — Performances** | Nécessaire si trafic élevé |
+| 🟢 7 | **9 — Packaging** | Diffusion du projet |
+
+**Dette à enchaîner en parallèle (rapide)** : D2 (installer `xgboost`),
+D4 (fichiers morts), D5 (pyc), D3 (versionner le notebook d'entraînement).

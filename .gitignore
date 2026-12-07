@@ -2,3 +2,14 @@
 nsl-kdd/
 .idea/
 *.pcap
+
+# Artefacts Python
+__pycache__/
+*.py[cod]
+
+# Fichier généré au démarrage par okami.py (redimensionnement du logo)
+resized_image.png
+
+# Secrets : ne jamais versionner le webhook réel
+okami.conf.local
+.env

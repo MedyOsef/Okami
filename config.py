@@ -1,0 +1,121 @@
+"""
+Configuration d'Okami.
+
+Lit ``okami.conf`` une seule fois et expose les réglages sous forme de
+variables simples à importer. C'est le seul endroit du projet qui lit le
+fichier de configuration : aucun réglage n'est codé en dur dans le code
+applicatif, et les chemins sont adaptés au système d'exploitation.
+"""
+from __future__ import annotations
+
+import configparser
+import logging
+import os
+import platform
+from datetime import date
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent
+CONFIG_FILE = BASE_DIR / "okami.conf"
+IS_WINDOWS = platform.system() == "Windows"
+
+# Replis utilisés quand okami.conf n'indique rien d'utilisable sur ce système.
+if IS_WINDOWS:
+    _local = Path(os.environ.get("LOCALAPPDATA") or BASE_DIR)
+    DEFAULT_LOG_DIR = _local / "okami" / "logs"
+    DEFAULT_PCAP_DIR = _local / "okami" / "pcapfiles"
+else:
+    DEFAULT_LOG_DIR = Path("/var/log/okami")
+    DEFAULT_PCAP_DIR = Path("/etc/okami/pcapfiles")
+
+_config = configparser.ConfigParser()
+_config.read(CONFIG_FILE, encoding="utf-8")
+
+
+def _get(section: str, option: str, default: str = "") -> str:
+    """Valeur d'une option, ou ``default`` si elle est absente ou vide."""
+    if _config.has_option(section, option):
+        return _config.get(section, option).strip()
+    return default
+
+
+def _as_bool(value: str, default: bool = False) -> bool:
+    if not value:
+        return default
+    return value.lower() in {"1", "true", "yes", "on"}
+
+
+def _as_path(value: str, default: Path) -> Path:
+    """Convertit un chemin de configuration en ``Path`` utilisable ici."""
+    if not value:
+        return default
+    # Un chemin Unix écrit dans okami.conf ne peut pas servir sous Windows :
+    # Path("/var/log/okami") y deviendrait C:\\var\\log\\okami et échouerait
+    # sur les droits d'écriture.
+    if IS_WINDOWS and value.startswith(("/var", "/etc", "/usr", "/opt")):
+        return default
+    return Path(value).expanduser()
+
+
+def _ensure_dir(path: Path, *fallbacks: Path) -> Path:
+    """Crée le dossier demandé, ou le premier repli inscriptible."""
+    for candidate in (path, *fallbacks, BASE_DIR):
+        try:
+            candidate.mkdir(parents=True, exist_ok=True)
+            return candidate
+        except OSError:
+            continue
+    return BASE_DIR
+
+
+# --- Réglages lus dans okami.conf -------------------------------------------
+interface = _get("General", "interface")
+admin_name = _get("General", "admin_name")
+webhook_url = _get("General", "webhook_url")
+
+rule_file = _get("Files", "rule_file")
+log_enabled = _as_bool(_get("Files", "login"), True)
+
+# Chemins : ceux de okami.conf s'ils sont utilisables, sinon les replis.
+log_dir = _ensure_dir(
+    _as_path(_get("Files", "login_path"), DEFAULT_LOG_DIR),
+    DEFAULT_LOG_DIR,
+    BASE_DIR / "logs",
+)
+pcap_dir = _ensure_dir(
+    _as_path(_get("Files", "pcap_path"), DEFAULT_PCAP_DIR),
+    DEFAULT_PCAP_DIR,
+    BASE_DIR / "captures",
+)
+
+_logger: logging.Logger | None = None
+
+
+def setup_logging() -> logging.Logger:
+    """Journal fichier (UTF-8) + console. Appels multiples sans effet."""
+    global _logger
+    if _logger is not None:
+        return _logger
+
+    logger = logging.getLogger("okami")
+    logger.setLevel(logging.INFO)
+    formatter = logging.Formatter("%(asctime)s - %(message)s")
+
+    if log_enabled:
+        try:
+            file_handler = logging.FileHandler(
+                log_dir / f"log_{date.today().isoformat()}.log",
+                encoding="utf-8",  # évite UnicodeEncodeError sous Windows
+            )
+            file_handler.setFormatter(formatter)
+            logger.addHandler(file_handler)
+        except OSError as exc:  # droits insuffisants : on garde la console
+            print(f"[Okami] Journal fichier inaccessible : {exc}")
+
+    stream_handler = logging.StreamHandler()
+    stream_handler.setFormatter(formatter)
+    logger.addHandler(stream_handler)
+
+    logger.propagate = False
+    _logger = logger
+    return logger
