@@ -52,7 +52,7 @@
 - Interface par défaut sécurisée (plus d'`IndexError` sur `ifaces[1]`),
   chemins du logo/icône/PCAP absolus (fonctionne quel que soit le CWD).
 
-### ⚠️ Dette technique restante
+### ✅ Dette technique (D1 → D10 : tout est résolu)
 
 | # | Élément | Risque | Effort |
 |---|---------|--------|--------|
@@ -64,8 +64,8 @@
 | ✅ D6 | ~~`PySimpleGUI==5.0.6` (licence commerciale)~~ → migration **FreeSimpleGUI** (LGPL) effectuée | Résolu | Moyen |
 | ✅ D7 | ~~`scapy==2.6.0rc1` : release candidate~~ → **2.6.1 stable** (lot 9) | Résolu | Faible |
 | ✅ D8 | ~~Paquet `discordwebhook` en doublon~~ → désinstallé (seul `discord-webhook` reste) | Résolu | Faible |
-| D9 | Logique métier mélangée à la GUI (tout dans `okami.py`) | Non testable | Élevé |
-| D10 | Aucun test, aucun CI, README minimal | Régressions silencieuses | Moyen |
+| ✅ D9 | ~~Logique métier mélangée à la GUI (tout dans `okami.py`)~~ → package `okami/` (lot 5) : détection pure dans `okami/detection/`, interface isolée dans `okami/ui/app.py` | Résolu | Élevé |
+| ✅ D10 | ~~Aucun test, aucun CI, README minimal~~ → 137 tests pytest, CI GitHub Actions (ruff + mypy + pytest), README complet (lots 5 et 9) | Résolu | Moyen |
 
 ---
 
@@ -258,6 +258,11 @@ paquets → suivi de flux (5-tuple) → 15 features NSL-KDD → XGBoost → (lab
 | ✅ 6 | **8 — Performances** | Fait le 08/12/2026 |
 | ✅ 7 | **9 — Packaging** | Fait le 08/12/2026 |
 
-**Dette à enchaîner en parallèle (rapide)** : ~~D2 (installer `xgboost`)~~ ✅,
-~~D4 (fichiers morts)~~ ✅, ~~D5 (pyc)~~ ✅, ~~D3 (versionner le notebook
-d'entraînement)~~ ✅ (les jeux de données restent hors git).
+**Dette** : ~~D2 (installer `xgboost`)~~ ✅, ~~D4 (fichiers morts)~~ ✅,
+~~D5 (pyc)~~ ✅, ~~D3 (versionner le notebook d'entraînement)~~ ✅ (les jeux
+de données restent hors git), ~~D9 (métier vs GUI)~~ ✅, ~~D10 (tests, CI,
+README)~~ ✅. **Aucune dette restante.**
+
+**Ouvert (non décidé)** : GIF de démonstration (nécessite un enregistrement
+d'écran), mode bannissement actif (lot 6, à cadrer), courbe PR et
+`training/train.py` qui remplacerait le notebook (reste du lot 3).
