@@ -146,10 +146,30 @@ rule_desync_invalid = _as_bool(_get("Rules", "desync_invalid"), True)
 rule_desync_ack_threshold = max(
     1, _as_int(_get("Rules", "desync_ack_threshold"), 10)
 )
-
 # Score d'attaquant : corrélation des alertes par IP (fenêtre longue)
 rule_score_window = max(1.0, _as_float(_get("Rules", "score_window"), 600.0))
 rule_score_top = max(1, _as_int(_get("Rules", "score_top"), 10))
+
+# --- Canaux de notification (section [Notify]) ------------------------------
+# Discord vit dans [General] (webhook_url) ; ces canaux s'y ajoutent.
+# Tout est vide par défaut : aucun envoi tant que rien n'est renseigné.
+notify_telegram_token = _get("Notify", "telegram_token")
+notify_telegram_chat_id = _get("Notify", "telegram_chat_id")
+notify_slack_webhook = _get("Notify", "slack_webhook")
+notify_smtp_host = _get("Notify", "smtp_host")
+notify_smtp_port = max(1, _as_int(_get("Notify", "smtp_port"), 587))
+notify_smtp_user = _get("Notify", "smtp_user")
+notify_smtp_password = _get("Notify", "smtp_password")
+notify_email_from = _get("Notify", "email_from")
+notify_email_to = _get("Notify", "email_to")
+notify_email_tls = _as_bool(_get("Notify", "email_tls"), True)
+
+# --- Persistance des alertes (section [Storage]) ----------------------------
+# Historique horodaté des alertes (SQLite), requêtes et exports CSV/JSON.
+storage_enabled = _as_bool(_get("Storage", "enabled"), True)
+storage_retention_days = max(1, _as_int(_get("Storage", "retention_days"), 30))
+# Rapport quotidien Discord : heure locale d'envoi (0-23), -1 = désactivé.
+report_hour = _as_int(_get("Storage", "report_hour"), -1)
 
 # Chemins : ceux de okami.conf s'ils sont utilisables, sinon les replis.
 log_dir = _ensure_dir(
@@ -161,6 +181,24 @@ pcap_dir = _ensure_dir(
     _as_path(_get("Files", "pcap_path"), DEFAULT_PCAP_DIR),
     DEFAULT_PCAP_DIR,
     BASE_DIR / "captures",
+)
+
+# La base d'alertes vit à côté des journaux (répertoire toujours inscriptible).
+# ``db_path`` désigne le FICHIER ; on garantit l'existence de son dossier.
+_db_file = _as_path(_get("Storage", "db_path"), log_dir / "alerts.db")
+if _db_file.suffix == "":  # un dossier a été indiqué : on y met le fichier
+    _db_file = _db_file / "alerts.db"
+_ensure_dir(_db_file.parent, log_dir, BASE_DIR)
+storage_db_path = _db_file
+
+# --- Rotation des PCAP (section [Pcap]) -------------------------------------
+# Écriture continue sur disque en fichiers bornés : capture de longue durée
+# sans croissance mémoire (l'export .pcap manuel reste disponible).
+pcap_rotate_enabled = _as_bool(_get("Pcap", "enabled"), False)
+pcap_rotate_max_mb = max(1, _as_int(_get("Pcap", "max_mb"), 100))
+pcap_rotate_queue = max(100, _as_int(_get("Pcap", "queue_size"), 2_000))
+pcap_rotate_dir = _ensure_dir(
+    _as_path(_get("Pcap", "dir"), pcap_dir), pcap_dir, BASE_DIR
 )
 
 _logger: logging.Logger | None = None

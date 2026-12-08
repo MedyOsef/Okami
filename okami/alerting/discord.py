@@ -101,12 +101,32 @@ def _send_now(src_ip, dst_ip, host, kind="scan", details=None):
         logger.warning("Discord a répondu %s pour l'alerte.", response.status_code)
 
 
+def _send_report_now(content):
+    """Envoie un rapport (texte brut). Appelé depuis la thread dédiée."""
+    if not config.webhook_url:
+        logger.info("Aucun webhook configuré : rapport non envoyé.")
+        return
+    webhook = DiscordWebhook(
+        url=config.webhook_url,
+        timeout=WEBHOOK_TIMEOUT,
+        content=content,
+    )
+    response = webhook.execute()
+    if response is not None and response.status_code >= 400:
+        logger.warning("Discord a répondu %s pour le rapport.", response.status_code)
+
+
 def _worker():
-    """Consomme la file d'attente : une alerte à la fois, sans bloquer l'app."""
+    """Consomme la file d'attente : un message à la fois, sans bloquer l'app."""
     while True:
-        src_ip, dst_ip, host, kind, details = _queue.get()
+        item = _queue.get()
         try:
-            _send_now(src_ip, dst_ip, host, kind, details)
+            kind = item[0]
+            if kind == "report":
+                _send_report_now(item[1])
+            else:
+                _, src_ip, dst_ip, host, details = item
+                _send_now(src_ip, dst_ip, host, kind, details)
         except Exception as exc:  # réseau absent, webhook révoqué, ...
             logger.warning("Échec de l'envoi de l'alerte Discord : %s", exc)
         finally:
@@ -120,9 +140,17 @@ def send_message(src_ip, dst_ip, host=hostname, kind="scan", details=None):
     ``details`` porte les champs spécifiques à l'alerte IA.
     """
     try:
-        _queue.put_nowait((src_ip, dst_ip, host, kind, details))
+        _queue.put_nowait((kind, src_ip, dst_ip, host, details))
     except queue.Full:
         logger.warning("File d'alertes saturée : alerte non envoyée.")
+
+
+def send_report(content):
+    """Met un rapport (texte brut) en file d'attente, comme une alerte."""
+    try:
+        _queue.put_nowait(("report", content))
+    except queue.Full:
+        logger.warning("File d'alertes saturée : rapport non envoyé.")
 
 
 threading.Thread(target=_worker, name="okami-alerts", daemon=True).start()

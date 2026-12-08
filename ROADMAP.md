@@ -162,12 +162,24 @@ paquets → suivi de flux (5-tuple) → 15 features NSL-KDD → XGBoost → (lab
 
 ### Lot 7 — Restitution et persistance
 
-- **Base SQLite** des alertes : historique horodaté, requêtes, export CSV/JSON.
-- **Rapport quotidien** envoyé sur Discord (synthèse : X alertes, top IP, top protocole).
-- **Tableau de bord** : trafic/s, top protocoles, top sources, uptime.
-- Notifications multiples : Discord / Telegram / Slack / e-mail.
-- **Rotation des PCAP** : écrire sur disque en continu (fichiers de 100 Mo)
-  au lieu de tout garder en mémoire → capture illimitée.
+- ✅ **Base SQLite** des alertes : `okami/storage/alerts.py` (`AlertStore`,
+  WAL, verrou interne, écriture depuis la thread de capture), historique
+  horodaté, requêtes (`count`, `top_sources`, `top_kinds`, `count_day`) et
+  **exports CSV/JSON** (menu Outils). Rétention `retention_days` purgée
+  horaire.
+- ✅ **Rapport quotidien** : `report_hour` dans `[Storage]` → synthèse
+  Discord **+ autres canaux** (alertes, top IP, top protocole), envoyée une
+  fois par jour ; « Rapport quotidien maintenant » en manuel.
+- ✅ **Tableau de bord** : menu **Outils → Tableau de bord** — débit
+  (paquets/s), uptime, protocoles, top des sources, alertes (dont IA).
+- ✅ **Notifications multiples** : Discord + **Telegram / Slack / e-mail**
+  (`okami/alerting/channels.py`, section `[Notify]`) — thread dédiée, file
+  bornée, un canal en panne n'arrête pas les autres.
+- ✅ **Rotation des PCAP** : `okami/core/pcap_writer.py` écrit en continu
+  sur disque (fichiers de `max_mb`, 100 Mo par défaut) dans une thread
+  dédiée à file bornée → capture illimitée sans croissance mémoire
+  (section `[Pcap]`, désactivée par défaut).
+- ✅ Tests : 103 tests pytest, `ruff` + `mypy` nuls, intégration 63/63.
 
 ---
 
@@ -201,8 +213,8 @@ paquets → suivi de flux (5-tuple) → 15 features NSL-KDD → XGBoost → (lab
 | ✅ 1 | **4 — Sécurité** | Fait le 07/12/2026 |
 | ✅ 2 | **3 — IA** | Fait le 07/12/2026 (reste : évaluation KDDTest+) |
 | ✅ 3 | **5 — Architecture + tests** | Fait le 07/12/2026 |
-| 🟠 4 | **6 — Détection élargie** | Couverture réelle d'un IDS |
-| 🟡 5 | **7 — Persistance / rapports** | Utile en usage réel |
+| ✅ 4 | **6 — Détection élargie** | Fait le 07/12/2026 |
+| ✅ 5 | **7 — Persistance / rapports** | Fait le 08/12/2026 |
 | 🟡 6 | **8 — Performances** | Nécessaire si trafic élevé |
 | 🟢 7 | **9 — Packaging** | Diffusion du projet |
 

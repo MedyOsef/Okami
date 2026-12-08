@@ -25,6 +25,19 @@ from okami import config
 # Aucune alerte Discord pendant les tests (le webhook réel reste en config).
 config.webhook_url = ""
 
+# Historique SQLite : base temporaire, pour tester la persistance sans
+# polluer le vrai fichier d'alertes du poste.
+import tempfile  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+_TEST_DB = Path(tempfile.gettempdir()) / "okami_test_alerts.db"
+for _suffix in ("", "-wal", "-shm"):
+    _stale = _TEST_DB.with_name(_TEST_DB.name + _suffix)
+    if _stale.exists():
+        _stale.unlink()
+config.storage_enabled = True
+config.storage_db_path = _TEST_DB
+
 from okami.ui import app as okami  # noqa: E402  (l'import crée la fenêtre, d'où l'ordre)
 
 
@@ -221,13 +234,64 @@ def main():
           f"{triggered.count(True)} inférence(s) sur "
           f"{config.ml_check_packets} paquets")
 
-    print("\n8. Fermeture")
+    print("\n8. Persistance des alertes (SQLite)")
+    from datetime import date as _date
+
+    from okami.storage import build_daily_report
+
+    check("base_active", okami.store is not None)
+    stored = okami.store.count()
+    check("alertes_enregistrees", stored >= 4, stored)
+    check("types_d_alertes", dict(okami.store.top_kinds()).get("scan", 0) >= 4,
+          okami.store.top_kinds())
+    check("ia_enregistree", dict(okami.store.top_kinds()).get("ml", 0) >= 1,
+          okami.store.top_kinds())
+    check("top_sources_coherent",
+          okami.store.top_sources()[0][1] >= 1, okami.store.top_sources()[:3])
+
+    # Exports CSV et JSON dans un répertoire temporaire.
+    _export_dir = _TEST_DB.parent
+    _csv = okami.store.export_csv(_export_dir / "okami_test_export.csv")
+    _json = okami.store.export_json(_export_dir / "okami_test_export.json")
+    _csv_lines = _csv.read_text(encoding="utf-8").splitlines()
+    check("export_csv", _csv_lines[0] == "date,kind,src_ip,dst_ip,message"
+          and len(_csv_lines) > 1, len(_csv_lines))
+    import json as _json_mod
+    check("export_json",
+          len(_json_mod.loads(_json.read_text(encoding="utf-8"))) >= 4)
+
+    # Rapport quotidien et débit : logique pure appelée depuis l'interface.
+    report = okami._report_text(_date.today())
+    check("rapport_quotidien", "Rapport quotidien" in report, report[:60])
+    check("rapport_dans_la_base",
+          "Rapport quotidien" in build_daily_report(
+              _date.today(), 0, [], [], {}, 0))
+    check("debit_calculable", okami._current_rate() >= 0.0,
+          okami._current_rate())
+
+    # Rapport Discord : la file accepte le message (webhook coupé : non envoyé).
+    from okami.alerting import discord as _alerts_mod
+    okami.alerts.send_report("test rapport")
+    check("rapport_mis_en_file", not _alerts_mod._queue.empty())
+    _pump()
+
+    print("\n9. Fermeture")
     try:
         okami.ani.event_source.stop()
     except Exception:
         pass
     okami.window.close()
     check("fenetre_fermee", True)
+
+    # Nettoyage : base et exports temporaires de ce lancement de tests.
+    okami.store.close()
+    for _suffix in ("", "-wal", "-shm"):
+        _stale = _TEST_DB.with_name(_TEST_DB.name + _suffix)
+        if _stale.exists():
+            _stale.unlink()
+    for _temp in (_csv, _json):
+        if _temp.exists():
+            _temp.unlink()
 
     print("\n" + "=" * 60)
     if failures:

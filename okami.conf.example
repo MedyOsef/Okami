@@ -34,6 +34,42 @@ min_packets = 4
 # false = mode observation (affichage uniquement), true = alertes Discord
 alert = false
 
+[Storage]
+# Historique des alertes (SQLite) : requêtes, exports CSV/JSON, rapport quotidien
+enabled = true
+# Fichier de base (vide = à côté des journaux, cf. login_path)
+db_path =
+# Jours d'historique conservés (purge automatique)
+retention_days = 30
+# Heure locale du rapport quotidien Discord (0-23, -1 = désactivé)
+report_hour = -1
+
+[Notify]
+# Canaux supplémentaires pour les alertes et le rapport quotidien.
+# Discord reste configuré dans [General] webhook_url. Tout laisser vide
+# pour n'utiliser que Discord (ou rien du tout).
+telegram_token =
+telegram_chat_id =
+slack_webhook =
+smtp_host =
+smtp_port = 587
+smtp_user =
+smtp_password =
+email_from =
+email_to =
+email_tls = true
+
+[Pcap]
+# Rotation : écriture continue sur disque en fichiers de max_mb mégaoctets
+# (une capture illimitée, sans croissance mémoire). Désactivé par défaut.
+enabled = false
+# Dossier des fichiers tournants (vide = celui de pcap_path)
+dir =
+# Taille maximale d'un fichier avant rotation
+max_mb = 100
+# Paquets en attente d'écriture (au-delà : écartés, la capture reste libre)
+queue_size = 2000
+
 [Rules]
 # Seuils des règles de détection — fenêtre glissante en secondes
 window = 20.0

@@ -22,6 +22,15 @@ l'interface et, si vous le souhaitez, sur Discord.
   (section `[Rules]` de `okami.conf`).
 - **Score d'attaquant** : les alertes sont corrélées par IP sur une
   fenêtre longue (10 min) → menu **Outils → Top des sources suspectes**.
+- **Persistance** : historique SQLite des alertes (`[Storage]`, rétention
+  configurable), **exports CSV/JSON**, **tableau de bord** (débit, uptime,
+  protocoles, top des sources) et **rapport quotidien** envoyé sur Discord
+  à l'heure choisie (`report_hour`).
+- **Notifications multiples** : Discord (webhook) **+ Telegram + Slack +
+  e-mail** (`[Notify]`) — canaux indépendants, un canal en panne n'arrête
+  pas les autres, tout passe par une thread dédiée.
+- **Rotation des PCAP** (`[Pcap]`) : écriture continue sur disque en
+  fichiers de 100 Mo → capture illimitée sans croissance mémoire.
 - **Détection par IA** : suivi des flux (5-tuple), reconstruction des
   **15 features NSL-KDD** attendues par le modèle, inférence XGBoost
   **tous les N paquets** (pas par paquet), panneau *MENACES IA* dédié.
@@ -30,7 +39,9 @@ l'interface et, si vous le souhaitez, sur Discord.
 - **Alertes Discord** : webhook asynchrone (jamais bloquant pour la capture),
   URLs de secrets hors du dépôt via `OKAMI_WEBHOOK_URL`.
 - **Interface** : FreeSimpleGUI (fork LGPL de PySimpleGUI) + graphique
-  Matplotlib des protocoles, barre d'état (flux IA, saturation mémoire).
+  Matplotlib des protocoles, barre d'état (flux IA, saturation mémoire),
+  menu **Outils** (tableau de bord, top des suspects, exports CSV/JSON,
+  rapport quotidien).
 
 ## Installation
 
@@ -74,6 +85,11 @@ cp okami.conf.example okami.conf   # Windows : copy okami.conf.example okami.con
 | `[Rules]`   | `*_threshold` | seuils par règle (`syn_threshold`, `udp_threshold`, `arp_threshold`, …) |
 | `[Rules]`   | `flood_window` + `*_flood_rate` | taux maximal de paquets/s par rafale |
 | `[Rules]`   | `score_window` / `score_top` | fenêtre et taille du top des suspects |
+| `[Storage]` | `enabled` / `retention_days` | historique SQLite et durée de rétention |
+| `[Storage]` | `db_path` / `report_hour` | fichier de base ; heure du rapport quotidien |
+| `[Notify]`  | `telegram_*`, `slack_webhook` | canaux Telegram et Slack |
+| `[Notify]`  | `smtp_*`, `email_*` | envoi d'alertes par e-mail |
+| `[Pcap]`    | `enabled` / `max_mb` / `dir` | rotation des captures sur disque |
 
 > **Secrets** : `okami.conf` n'est **jamais** commité (ignoré par git). Pour
 > garder le webhook hors de tout fichier, exportez la variable
@@ -92,14 +108,15 @@ python okami.py     # en administrateur sous Windows (Npcap l'exige)
 ## Tests
 
 ```powershell
-python -m pytest        # 72 tests unitaires, sans fenêtre ni capture (5 s)
+python -m pytest        # 103 tests unitaires, sans fenêtre ni capture (~7 s)
 python test_okami.py    # tests d'intégration : fenêtre + capture réelle
 ```
 
 Les tests unitaires couvrent toutes les règles de détection (scans,
 recon, floods, désynchronisation, score) sur paquets synthétiques, le
-bornage mémoire, la lecture de configuration et l'extraction des
-15 features / l'inférence IA.
+bornage mémoire, la persistance SQLite et ses exports, les rapports et
+canaux de notification, la rotation des PCAP, la lecture de configuration
+et l'extraction des 15 features / l'inférence IA.
 
 ## Architecture
 
@@ -110,7 +127,8 @@ okami/
 ├── ml.py                suivi de flux, 15 features NSL-KDD, inférence XGBoost
 ├── core/
 │   ├── packets.py       stockage de paquets borné et thread-safe
-│   └── capture.py       thread de capture unique (Scapy), callbacks purs
+│   ├── capture.py       thread de capture unique (Scapy), callbacks purs
+│   └── pcap_writer.py   rotation des PCAP (fichiers tournants de 100 Mo)
 ├── detection/
 │   ├── rules.py          RuleSet : seuils lus dans okami.conf [Rules]
 │   ├── scans.py          scans SYN / FIN / NULL / XMAS
@@ -118,8 +136,12 @@ okami/
 │   ├── floods.py         rafales par taux (paquets/s, fenêtre courte)
 │   ├── desync.py         drapeaux TCP invalides, ACK hors connexion
 │   └── score.py          score d'attaquant (top des sources suspectes)
+├── storage/
+│   ├── alerts.py         historique SQLite + exports CSV/JSON
+│   └── report.py         rapports purs (quotidien, tableau de bord)
 ├── alerting/
-│   └── discord.py       envoi asynchrone des alertes (file + délai max)
+│   ├── discord.py        envoi asynchrone Discord (file + délai max)
+│   └── channels.py       Telegram / Slack / e-mail (mêmes files)
 └── ui/
     └── app.py           fenêtre FreeSimpleGUI + boucle d'événements
 tests/                   tests pytest (aucune fenêtre ouverte)

@@ -15,7 +15,7 @@ import queue
 import socket
 import time
 from collections import deque
-from datetime import datetime
+from datetime import date, datetime
 
 # FreeSimpleGUI est le fork gratuit (LGPL) de PySimpleGUI. La version
 # PySimpleGUI 5 installée ici refuse de démarrer : licence expirée.
@@ -29,8 +29,9 @@ from PIL import Image
 from scapy.arch import get_if_list
 
 from .. import config, ml
+from ..alerting import channels as notify
 from ..alerting import discord as alerts
-from ..core import PacketStore, Sniffer
+from ..core import PacketStore, PcapRotator, Sniffer
 from ..detection import (
     AttackerScore,
     DesyncDetector,
@@ -39,6 +40,7 @@ from ..detection import (
     RuleSet,
     ScanDetector,
 )
+from ..storage import build_daily_report, build_dashboard, default_store
 
 logger = config.setup_logging()
 
@@ -91,6 +93,28 @@ RULE_DETECTORS = (detector, recon, floods, desync)
 
 # Score d'attaquant : corrèle toutes les alertes par IP (fenêtre longue).
 attacker_score = AttackerScore(RULES)
+
+# Historique des alertes (SQLite, section [Storage]) : écrit par la thread
+# de capture, lu par l'interface (exports, tableau de bord, rapport).
+store = default_store()
+
+# Rotation PCAP (section [Pcap]) : écriture disque asynchrone, file bornée —
+# ``None`` si la rotation est désactivée dans okami.conf.
+pcap_rotator = (
+    PcapRotator(
+        config.pcap_rotate_dir,
+        max_bytes=config.pcap_rotate_max_mb * 1_048_576,
+        logger=logger,
+    )
+    if config.pcap_rotate_enabled
+    else None
+)
+
+# Horloge de session : uptime et débit du tableau de bord.
+_started_at = time.time()
+_rate_samples: deque[tuple[float, int]] = deque(maxlen=120)
+_last_store_purge = 0.0
+_last_report_day: date | None = None  # dernier jour de rapport Discord envoyé
 
 # Détection IA : alertes émises par flux (une par flux, puis cooldown).
 _ml_alerted: dict[tuple[str, str, int], float] = {}
@@ -174,7 +198,18 @@ sg.theme("DarkGrey15")
 
 menu_def = [
     ["&File", ["&Open", "&Save::savekey", "---", "&Properties", "E&xit"]],
-    ["&Outils", ["&Top des sources suspectes::topatk"]],
+    [
+        "&Outils",
+        [
+            "&Tableau de bord::dash",
+            "&Top des sources suspectes::topatk",
+            "---",
+            "&Exporter les alertes (CSV)::exp_csv",
+            "&Exporter les alertes (JSON)::exp_json",
+            "---",
+            "&Rapport quotidien maintenant::report_now",
+        ],
+    ],
     ["&Help", ["&À propos de Okami"]],
 ]
 
@@ -307,6 +342,22 @@ window = sg.Window(
 window.TKroot.geometry("1480x950")
 
 add_log(f"Okami démarré — journal : {config.log_dir}")
+if store is not None:
+    add_log(
+        f"Historique des alertes : {store.db_path} "
+        f"(rétention {config.storage_retention_days} j)"
+        + (
+            f", rapport quotidien à {config.report_hour} h"
+            if config.report_hour >= 0 else ""
+        )
+    )
+else:
+    add_log("Persistance des alertes désactivée ([Storage] enabled = false).")
+if pcap_rotator is not None:
+    add_log(
+        f"Rotation PCAP : {config.pcap_rotate_dir} "
+        f"(fichiers de {config.pcap_rotate_max_mb} Mo)."
+    )
 if config.webhook_url:
     add_log(f"Alertes Discord activées (webhook via {config.webhook_source}).")
 else:
@@ -314,6 +365,9 @@ else:
         "Aucun webhook configuré (OKAMI_WEBHOOK_URL ou okami.conf) : "
         "alertes locales uniquement."
     )
+_extra_channels = notify.Channels.from_config().active()
+if _extra_channels:
+    add_log(f"Canaux de notification activés : {', '.join(_extra_channels)}.")
 if ml.enabled:
     _ml_mode = (
         "alertes Discord actives" if config.ml_alert
@@ -344,16 +398,32 @@ def _count_protocol(pkt):
         proto_counts["Other"] += 1
 
 
-def _emit_alert(message, src_ip, dst_ip):
-    """Affiche une alerte de règle et la transmet à Discord (sans bloquer)."""
+def _record_alert(kind, src_ip, dst_ip, message):
+    """Ajoute l'alerte à l'historique SQLite (jamais bloquant, tolérant).
+
+    Appelé depuis la thread de capture : une base de indisponible ne doit
+    pas interrompre la capture — on logge et on continue.
+    """
+    if store is None:
+        return
+    try:
+        store.record(time.time(), kind, src_ip, dst_ip, message)
+    except Exception as exc:  # disque plein, base verrouillée, ...
+        logger.warning("Écriture de l'alerte impossible : %s", exc)
+
+
+def _emit_alert(message, src_ip, dst_ip, kind="scan"):
+    """Affiche une alerte de règle et la transmet aux canaux (sans bloquer)."""
     ui_queue.put(("alert", message))
     add_log(message)
+    _record_alert(kind, src_ip, dst_ip, message)
     alerts.send_message(src_ip, dst_ip)
+    notify.notify(notify.format_alert(kind, src_ip, dst_ip))
 
 
 def _purge_ml_alerts(now):
     """Oublie les alertes IA et le score trop vieux (mémoire bornée)."""
-    global _purge_counter
+    global _purge_counter, _last_store_purge
     _purge_counter += 1
     if _purge_counter < PURGE_EVERY:
         return
@@ -361,6 +431,15 @@ def _purge_ml_alerts(now):
     for key in [k for k, ts in _ml_alerted.items() if now - ts > TIME_WINDOW]:
         del _ml_alerted[key]
     attacker_score.purge(now)
+    # Historique SQLite : purge horaire (pas à chaque alerte, trop coûteux).
+    if store is not None and now - _last_store_purge > 3_600:
+        _last_store_purge = now
+        try:
+            removed = store.purge(now)
+            if removed:
+                logger.info("Historique : %d alertes expirées oubliées.", removed)
+        except Exception as exc:
+            logger.warning("Purge de l'historique impossible : %s", exc)
 
 
 def pkt_process(pkt):
@@ -376,8 +455,17 @@ def pkt_process(pkt):
         ui_queue.put(
             ("log", f"{datetime.now():%Y-%m-%d %H:%M:%S} - "
                     f"Limite de {MAX_PACKETS} paquets atteinte : "
-                    "les plus anciens sont écartés (l'export .pcap sera tronqué).")
+                    + (
+                        "les plus anciens sont écartés "
+                        "(la rotation disque les conserve)."
+                        if pcap_rotator is not None else
+                        "les plus anciens sont écartés "
+                        "(l'export .pcap sera tronqué)."
+                    ))
         )
+
+    if pcap_rotator is not None:
+        pcap_rotator.write(pkt)  # file bornée : jamais bloquant
 
     _count_protocol(pkt)
     now = time.time()
@@ -428,8 +516,12 @@ def _handle_ml_detection(detection):
     )
     ui_queue.put(("ml", message))
     add_log(message)
+    _record_alert("ml", src_ip, dst_ip, message)
     if config.ml_alert:
         alerts.send_message(src_ip, dst_ip, kind="ml", details=detection)
+        notify.notify(
+            notify.format_alert("ml", src_ip, dst_ip, details=detection)
+        )
     else:
         logger.info("Mode observation IA : détection non envoyée sur Discord.")
 
@@ -472,6 +564,7 @@ def start_capture(iface, bpf_filter):
     alert_list.clear()
     log_list.clear()
     ml_list.clear()
+    _rate_samples.clear()  # le compteur repart à zéro : on rebat le débit
     proto_counts.update({"TCP": 0, "UDP": 0, "ICMP": 0, "Other": 0})
     for rule_detector in RULE_DETECTORS:
         rule_detector.reset()
@@ -482,6 +575,8 @@ def start_capture(iface, bpf_filter):
     _purge_counter = 0
     ml.reset()
     active_iface = iface
+    if pcap_rotator is not None:
+        pcap_rotator.start()
 
     sniffer.start(iface, bpf_filter)
     add_log(
@@ -565,6 +660,137 @@ def _show_top_attackers():
     )
 
 
+def _current_rate() -> float:
+    """Débit moyen en paquets/s sur les derniers échantillons (~10 s)."""
+    if len(_rate_samples) < 2:
+        return 0.0
+    (t0, n0), (t1, n1) = _rate_samples[0], _rate_samples[-1]
+    elapsed = t1 - t0
+    if elapsed <= 0 or n1 < n0:
+        # Compteur remis à zéro entre-temps (redémarrage de capture).
+        return 0.0
+    return (n1 - n0) / elapsed
+
+
+def _session_alert_count() -> int:
+    """Alertes de la session en cours (base SQLite si active, sinon liste)."""
+    if store is not None:
+        try:
+            return store.count(_started_at)
+        except Exception as exc:
+            logger.warning("Lecture de l'historique impossible : %s", exc)
+    return len(alert_list)
+
+
+def _show_dashboard():
+    """Popup : trafic/s, protocoles, sources, uptime, alertes."""
+    top = []
+    if store is not None:
+        try:
+            top = store.top_sources(_started_at, limit=5)
+        except Exception as exc:
+            logger.warning("Lecture de l'historique impossible : %s", exc)
+    if not top:
+        top = attacker_score.top(time.time(), limit=5)
+
+    text = build_dashboard(
+        packets_total=packets.total,
+        kept=len(packets),
+        max_packets=MAX_PACKETS,
+        uptime_seconds=time.time() - _started_at,
+        rate_per_s=_current_rate(),
+        proto_counts=dict(proto_counts),
+        top_sources=top,
+        alert_count=_session_alert_count(),
+        ml_alert_count=_ml_alert_count,
+        ml_flows=ml.flows_count() if ml.enabled else 0,
+    )
+    sg.popup_scrolled(text, title="Tableau de bord", size=(62, 22))
+
+
+def _export_alerts(fmt):
+    """Exporte l'historique des alertes en CSV ou JSON (choix du fichier)."""
+    if store is None:
+        sg.popup(
+            "Persistance désactivée : rien à exporter.\n"
+            "Activez [Storage] enabled = true dans okami.conf.",
+            title="Exporter les alertes",
+        )
+        return
+    default_path = str(
+        config.pcap_dir
+        / f"Okami-alertes_{datetime.now():%d-%m-%Y_%H-%M-%S}.{fmt}"
+    )
+    file_path = sg.popup_get_file(
+        f"Exporter les alertes ({fmt.upper()})",
+        save_as=True,
+        no_window=True,
+        default_path=default_path,
+        default_extension=f".{fmt}",
+    )
+    if not file_path:
+        return
+    try:
+        if fmt == "csv":
+            target = store.export_csv(file_path)
+        else:
+            target = store.export_json(file_path)
+        count = store.count()
+        add_log(f"Export {fmt.upper()} : {target} ({count} alerte(s)).")
+    except Exception as exc:
+        sg.popup_error(f"Échec de l'export :\n{exc}", title="Ōkami")
+        add_log(f"Échec de l'export : {exc}")
+
+
+def _report_text(day):
+    """Rapport quotidien à partir de la base (ou des données de session)."""
+    if store is not None:
+        return build_daily_report(
+            day,
+            alert_count=store.count_day(day),
+            top_sources=store.top_sources_day(day),
+            top_kinds=store.top_kinds_day(day),
+            proto_counts=dict(proto_counts),
+            captured=packets.total,
+        )
+    return build_daily_report(
+        day,
+        alert_count=len(alert_list),
+        top_sources=attacker_score.top(time.time()),
+        top_kinds=[("scan", len(alert_list))],
+        proto_counts=dict(proto_counts),
+        captured=packets.total,
+    )
+
+
+def _send_daily_report(day, manual=False):
+    """Construit le rapport du jour et le met en file vers Discord."""
+    text = _report_text(day)
+    alerts.send_report(text)
+    notify.notify(text)  # Telegram / Slack / e-mail (si configurés)
+    if manual:
+        sg.popup_scrolled(text, title=f"Rapport du {day:%d/%m/%Y}",
+                          size=(62, 22))
+    add_log(
+        f"Rapport quotidien du {day:%d/%m/%Y} "
+        + ("affiché (Discord désactivé)." if not config.webhook_url
+           else "envoyé sur Discord.")
+    )
+    logger.info("Rapport du %s :\n%s", day, text)
+
+
+def _maybe_daily_report():
+    """Envoie le rapport une fois par jour à l'heure configurée."""
+    global _last_report_day
+    if config.report_hour < 0:
+        return
+    now = datetime.now()
+    if now.hour < config.report_hour or _last_report_day == now.date():
+        return
+    _last_report_day = now.date()
+    _send_daily_report(now.date())
+
+
 def _status_text():
     kept = len(packets)
     state = "● Capture en cours" if sniffer.wanted else "○ En attente"
@@ -592,6 +818,14 @@ _seen_version = -1
 def refresh_display():
     """Met à jour les listes et la barre d'état (uniquement si nécessaire)."""
     global _logs_dirty, _alerts_dirty, _ml_dirty, visible_packets, _seen_version
+
+    # Débit : un échantillon (temps, total) par rafraîchissement, purgé au
+    #-delà de la fenêtre — sert au tableau de bord (paquets/s).
+    _rate_samples.append((time.time(), packets.total))
+    while len(_rate_samples) > 1 and (
+        _rate_samples[-1][0] - _rate_samples[0][0] > 10.0
+    ):
+        _rate_samples.popleft()
 
     # Paquets : reconstruit la liste seulement quand un paquet est arrivé.
     changed = packets.version != _seen_version
@@ -739,6 +973,15 @@ def main():
         elif event == "topatk":
             _show_top_attackers()
 
+        elif event == "dash":
+            _show_dashboard()
+
+        elif event in ("exp_csv", "exp_json"):
+            _export_alerts("csv" if event == "exp_csv" else "json")
+
+        elif event == "report_now":
+            _send_daily_report(datetime.now().date(), manual=True)
+
         elif event == "À propos de Okami":
             sg.popup(
                 "Ōkami — IDS assisté par intelligence artificielle\n\n"
@@ -752,6 +995,7 @@ def main():
         # Chaque itération : on applique les messages reçus puis on rafraîchit.
         pump_ui()
         refresh_display()
+        _maybe_daily_report()
 
     stop_capture()
     try:
@@ -759,6 +1003,10 @@ def main():
     except Exception:
         pass
     window.close()
+    if pcap_rotator is not None:
+        pcap_rotator.stop()
+    if store is not None:
+        store.close()
 
 
 if __name__ == "__main__":
