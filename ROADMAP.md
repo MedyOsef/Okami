@@ -41,6 +41,14 @@
   alertés à tort), délai de grâce `desync_ack_grace` (30 s) au démarrage de
   la capture, et `udp_flood_rate` relevé à 1000 (le QUIC/HTTP3 légitime
   dépassait 300 paquets/s).
+- **Correctif IA + évaluation KDDTest+ (08/12/2026)** : le
+  `StandardScaler` du notebook n'avait jamais été sauvegardé — l'inférence
+  envoyait des valeurs **brutes** au modèle entraîné sur des valeurs
+  **scalées** (mesuré : accuracy 0,54 au lieu de 0,87 sur KDDTest+).
+  `fit_scaler.py` régénère le scaler à l'identique (split
+  `random_state=43`), `model/standard_scaler.pkl` est versionné et
+  `ml.py` l'applique ; `evaluate_kddtest.py` mesure les métriques
+  (accuracy 0,866 · F1 0,888 · AUC 0,931).
 - Interface par défaut sécurisée (plus d'`IndexError` sur `ifaces[1]`),
   chemins du logo/icône/PCAP absolus (fonctionne quel que soit le CWD).
 
@@ -92,8 +100,13 @@ paquets → suivi de flux (5-tuple) → 15 features NSL-KDD → XGBoost → (lab
    avec probabilité, destination, service), séparée de l'alerte « règle ».
 6. ✅ **Config** : section `[ML]` (`enabled`, `threshold = 0.85`,
    `check_packets`, `min_packets`, `alert`).
-7. ⬜ **Évaluation** : matrice de confusion sur `KDDTest+`, courbe PR,
-   script `training/train.py` qui remplace le notebook.
+7. ✅ **Évaluation sur `KDDTest+`** : `evaluate_kddtest.py` rejoue le
+   pipeline exact de production (15 features, maps d'encodage de
+   `ml.py`, `model/standard_scaler.pkl`) sur les 22 544 connexions du
+   jeu de test — **accuracy 0,866 · précision 0,852 · rappel 0,927 ·
+   F1 0,888 · ROC AUC 0,931**, avec rappel par famille d'attaque.
+   ⬜ Reste : courbe PR, script `training/train.py` qui remplace le
+   notebook.
 
 > ⚠️ **Point d'attention** : un modèle entraîné sur NSL-KDD appliqué à du
 > trafic réel produit souvent du faux positif. → Livré en **mode
@@ -238,7 +251,7 @@ paquets → suivi de flux (5-tuple) → 15 features NSL-KDD → XGBoost → (lab
 | Priorité | Lot | Pourquoi |
 |---|---|---|
 | ✅ 1 | **4 — Sécurité** | Fait le 07/12/2026 |
-| ✅ 2 | **3 — IA** | Fait le 07/12/2026 (reste : évaluation KDDTest+) |
+| ✅ 2 | **3 — IA** | Fait le 07/12/2026 (évaluation KDDTest+ faite le 08/12/2026) |
 | ✅ 3 | **5 — Architecture + tests** | Fait le 07/12/2026 |
 | ✅ 4 | **6 — Détection élargie** | Fait le 07/12/2026 |
 | ✅ 5 | **7 — Persistance / rapports** | Fait le 08/12/2026 |

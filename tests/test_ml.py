@@ -27,6 +27,41 @@ def test_model_expects_15_features():
     assert ml._model.n_features_in_ == 15
 
 
+def test_scaler_is_loaded():
+    """Le StandardScaler du pipeline d'entraînement est présent.
+
+    Sans lui, les unités des features ne correspondent plus aux points
+    de découpe de l'arbre : accuracy 0,54 au lieu de 0,87 (KDDTest+).
+    """
+    assert ml._scaler is not None, (
+        f"{ml.SCALER_FILE.name} absent — régénérez-le avec fit_scaler.py"
+    )
+    assert ml._scaler.n_features_in_ == 15
+
+
+def test_inference_applies_scaler(monkeypatch):
+    """La matrice envoyée au modèle est bien scalée (pas les valeurs brutes)."""
+    for pkt in _http_flow():
+        ml.observe(pkt)
+
+    captured = {}
+    real_predict_proba = ml._model.predict_proba
+
+    def spy(matrix):
+        captured["matrix"] = matrix
+        return real_predict_proba(matrix)
+
+    monkeypatch.setattr(ml._model, "predict_proba", spy)
+    assert ml.infer(threshold=0.0)
+
+    matrix = captured["matrix"]
+    assert matrix.shape == (1, 15)
+    # src_bytes = 200 en brut ; scalé, la colonne vaut
+    # (200 - 48 993) / 6 181 961 ≈ -0,008 → |valeur| < 1.
+    # Sans scaler, la valeur brute (200) échouerait à ce test.
+    assert abs(matrix[0][4]) < 1.0, matrix[0][4]
+
+
 def test_encodings_match_training_notebook():
     """Les maps reproduisent les index du LabelEncoder (valeurs triées)."""
     assert ml.PROTOCOL_MAP == {"icmp": 0, "tcp": 1, "udp": 2}

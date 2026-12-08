@@ -54,7 +54,8 @@ def test_model_lives_inside_the_package():
     assert config.PACKAGE_DIR.name == "okami"
     model = config.PACKAGE_DIR / "model" / "xgboost_model.pkl"
     labels = config.PACKAGE_DIR / "model" / "label_encoder.pkl"
-    assert model.exists() and labels.exists()
+    scaler = config.PACKAGE_DIR / "model" / "standard_scaler.pkl"
+    assert model.exists() and labels.exists() and scaler.exists()
 
     from okami import ml
 
@@ -63,6 +64,7 @@ def test_model_lives_inside_the_package():
     if ml.available:
         assert ml.MODEL_FILE == model
         assert ml.LABEL_FILE == labels
+        assert ml.SCALER_FILE == scaler
 
 
 def test_assets_live_inside_the_package():

@@ -12,12 +12,18 @@ colonne, c'est-à-dire l'index de la valeur dans les classes **triées** —
 les maps ci-dessous reproduisent exactement ces index (vérifiés contre
 ``KDDTrain+.txt``).
 
-Le ``StandardScaler`` utilisé à l'entraînement n'est pas conservé : c'est
-inutile pour un modèle en arbres, dont les points de découpe sont invariants
-par toute transformation affine croissante d'une feature.
+Le ``StandardScaler`` du notebook **est** appliqué à l'inférence
+(``model/standard_scaler.pkl``, régénérable par ``fit_scaler.py``) : le
+modèle a été entraîné sur des features scalées, dont les points de
+découpe de l'arbre portent les unités scalées. Sans scaler, les
+prédictions sont faussées (mesuré : accuracy 0,54 au lieu de 0,87 sur
+KDDTest+). L'invariance des arbres par transformation affine ne vaut
+qu'en appliquant la **même** transformation à l'entraînement et à
+l'inférence.
 """
 from __future__ import annotations
 
+import logging
 import time
 from collections import deque
 
@@ -32,9 +38,11 @@ from . import config
 # ---------------------------------------------------------------------------
 MODEL_FILE = config.PACKAGE_DIR / "model" / "xgboost_model.pkl"
 LABEL_FILE = config.PACKAGE_DIR / "model" / "label_encoder.pkl"
+SCALER_FILE = config.PACKAGE_DIR / "model" / "standard_scaler.pkl"
 
 _model = None
 _label_encoder = None
+_scaler = None
 available = False
 unavailable_reason = ""
 
@@ -44,6 +52,19 @@ try:
     available = True
 except Exception as exc:  # xgboost absent, fichier manquant, pickle corrompu
     unavailable_reason = str(exc)
+
+# StandardScaler du pipeline d'entraînement : sans lui, les unités des
+# features ne correspondent plus aux points de découpe du modèle.
+if available:
+    try:
+        _scaler = joblib.load(SCALER_FILE)
+    except Exception:
+        _scaler = None
+        unavailable_reason = (
+            f"StandardScaler absent ({SCALER_FILE.name}) : "
+            "prédictions faussées — régénérez-le avec fit_scaler.py"
+        )
+        logging.getLogger("okami").warning(unavailable_reason)
 
 # Le notebook binarise la cible (« normal » vs « attack ») puis applique un
 # LabelEncoder : attack=0, normal=1. On retrouve la colonne de probabilité
@@ -362,7 +383,10 @@ def infer(threshold=None):
     if not rows:
         return []
 
-    probas = _model.predict_proba(np.asarray(rows, dtype=float))[:, ATTACK_INDEX]
+    matrix = np.asarray(rows, dtype=float)
+    if _scaler is not None:
+        matrix = _scaler.transform(matrix)
+    probas = _model.predict_proba(matrix)[:, ATTACK_INDEX]
 
     detections = []
     for f, proba in zip(flows, probas, strict=False):

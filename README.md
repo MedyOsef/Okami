@@ -156,7 +156,8 @@ okami/
 ├── config.py            lecture unique d'okami.conf (seul endroit qui lit le fichier)
 ├── cli.py               point d'entrée « okami » installé (boîte d'erreur fatale)
 ├── ml.py                suivi de flux, 15 features NSL-KDD, inférence XGBoost
-├── model/               xgboost_model.pkl + label_encoder.pkl (NSL-KDD)
+├── model/               xgboost_model.pkl + label_encoder.pkl +
+│                        standard_scaler.pkl (NSL-KDD)
 ├── assets/              logo et icône (embarqués dans le paquet)
 ├── core/
 │   ├── packets.py       stockage de paquets borné et thread-safe
@@ -180,7 +181,9 @@ okami/
     └── app.py           fenêtre FreeSimpleGUI + boucle d'événements
 tests/                   tests pytest (aucune fenêtre ouverte)
 build_exe.py             construction de l'exécutable PyInstaller
-nsl-kdd/                 notebook d'entraînement (non versionné)
+fit_scaler.py            régénère model/standard_scaler.pkl (depuis KDDTrain+)
+evaluate_kddtest.py      évaluation du modèle sur KDDTest+
+nsl-kdd/                 notebook d'entraînement versionné (jeu de données hors git)
 ```
 
 La règle d'or : **la thread de capture ne touche jamais Tk**. Elle dépose ses
@@ -209,6 +212,25 @@ Un modèle entraîné sur NSL-KDD appliqué à du trafic réel produit des faux
 positifs. C'est pour cela que l'IA démarre en **mode observation**
 (`[ML] alert = false`) : observez les détections, puis passez `alert = true`
 une fois le modèle validé sur votre réseau.
+
+### Évaluation du modèle
+
+Le modèle est évalué sur **KDDTest+** (22 544 connexions NSL-KDD) avec le
+pipeline exact de production (15 features, mêmes encodages, même
+`StandardScaler`) :
+
+```
+.venv/Scripts/python evaluate_kddtest.py
+```
+
+| Accuracy | Précision | Rappel | F1 | ROC AUC |
+|---|---|---|---|---|
+| 0,866 | 0,852 | 0,927 | 0,888 | 0,931 |
+
+Le script affiche aussi le rappel par famille d'attaque (neptune, smurf,
+satan, …) et le détail TP/FP/FN/TN. Le `StandardScaler` utilisé à
+l'inférence (`okami/model/standard_scaler.pkl`) est régénérable à
+l'identique avec `fit_scaler.py` (donnée : `nsl-kdd/KDDTrain+.txt`).
 
 ## Licence
 
