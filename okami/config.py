@@ -150,6 +150,20 @@ rule_desync_ack_threshold = max(
 rule_score_window = max(1.0, _as_float(_get("Rules", "score_window"), 600.0))
 rule_score_top = max(1, _as_int(_get("Rules", "score_top"), 10))
 
+# --- Performances et robustesse (section [Performance]) ---------------------
+# Échantillonnage : au-delà de ce débit, on ne traite qu'un paquet sur N
+# (la capture reste comptée, la détection et l'affichage ralentissent).
+perf_sample = _as_bool(_get("Performance", "sample"), True)
+perf_sample_threshold = max(1, _as_int(_get("Performance", "sample_threshold_pps"),
+                                       5_000))
+perf_sample_max_step = min(64, max(1, _as_int(
+    _get("Performance", "sample_max_step"), 8
+)))
+# Watchdog : contrôle périodique des threads de capture (secondes).
+perf_watchdog_interval = max(1.0, _as_float(
+    _get("Performance", "watchdog_interval"), 5.0
+))
+
 # --- Canaux de notification (section [Notify]) ------------------------------
 # Discord vit dans [General] (webhook_url) ; ces canaux s'y ajoutent.
 # Tout est vide par défaut : aucun envoi tant que rien n'est renseigné.

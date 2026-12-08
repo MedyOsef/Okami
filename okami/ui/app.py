@@ -31,7 +31,7 @@ from scapy.arch import get_if_list
 from .. import config, ml
 from ..alerting import channels as notify
 from ..alerting import discord as alerts
-from ..core import PacketStore, PcapRotator, Sniffer
+from ..core import Metrics, PacketStore, PcapRotator, Sniffer
 from ..detection import (
     AttackerScore,
     DesyncDetector,
@@ -48,7 +48,7 @@ logger = config.setup_logging()
 # Limites : l'application doit rester stable sur des captures longues.
 # ---------------------------------------------------------------------------
 MAX_PACKETS = 20_000   # paquets conservés en mémoire (export .pcap)
-MAX_VISIBLE = 500      # lignes affichées dans la liste « ALL PACKETS »
+MAX_VISIBLE = 5_000    # lignes affichées (widget virtuel : sans coût par ligne)
 MAX_ALERTS = 500       # alertes affichées
 MAX_LOGS = 500         # entrées affichées dans la zone de logs
 MAX_ML = 500           # détections IA affichées dans le panneau dédié
@@ -110,6 +110,15 @@ pcap_rotator = (
     else None
 )
 
+# Mesures de performance : temps de traitement, débit, échantillonnage.
+metrics = Metrics()
+
+# IPs locales des interfaces en cours de capture (jamais en alerte).
+local_sources: set[str] = set()
+
+# Watchdog des threads de capture (dernier contrôle effectué).
+_last_watchdog = 0.0
+
 # Horloge de session : uptime et débit du tableau de bord.
 _started_at = time.time()
 _rate_samples: deque[tuple[float, int]] = deque(maxlen=120)
@@ -123,6 +132,7 @@ _purge_counter = 0
 _packet_uid = 0
 _pkt_limit_warned = False
 active_iface: str | None = None
+_capture_all = False   # case « Toutes les interfaces » cochée ?
 
 # Cache de l'adresse IP locale : on n'interroge psutil qu'une fois par iface.
 _host_ip_cache: dict[str, str | None] = {}
@@ -231,6 +241,14 @@ layout = [
             default_value=capiface,
             text_color="#f3f3f3",
         ),
+        sg.Checkbox(
+            "Toutes les interfaces",
+            key="-allif-",
+            enable_events=True,
+            default=False,
+            text_color="#f3f3f3",
+            font=("Helvetica", 10),
+        ),
         sg.Text("BPF Filters:", pad=((20, 0), 0)),
         sg.Input(
             key="-FILTERED-",
@@ -264,13 +282,22 @@ layout = [
         ),
     ],
     [
-        sg.Listbox(
-            key="-pktsall-",
-            size=(88, 20),
-            font=("Helvetica", 12),
+        # Widget virtuel (ttk.Treeview) : des milliers de lignes sans
+        # reconstruction complète — voir lot 8 de la ROADMAP.
+        sg.Table(
             values=[],
+            headings=["Paquet capturé (résumé — horodatage)"],
+            key="-pktsall-",
             enable_events=True,
+            auto_size_columns=False,
+            col_widths=[104],
+            num_rows=20,
+            font=("Helvetica", 11),
             text_color="#0a85d9",
+            justification="left",
+            background_color="#282828",
+            alternating_row_color="#1e1e1e",
+            selected_row_colors=("#f3f3f3", "#0a85d9"),
         ),
         sg.Listbox(
             key="-alerts-",
@@ -446,7 +473,20 @@ def pkt_process(pkt):
     """Callback Scapy : range le paquet et lance les détections."""
     global _packet_uid, _pkt_limit_warned
 
+    started = time.perf_counter()
+    now = time.time()
     _packet_uid += 1
+    _count_protocol(pkt)     # toujours compté : le graphe reste juste
+    metrics.arrive(now)      # O(1), même si le paquet n'est pas traité
+
+    # Échantillonnage : au-delà du débit seuil, on ne traite qu'un
+    # paquet sur N (détection, affichage, écriture disque ralentissent).
+    if config.perf_sample:
+        step = metrics.step(config.perf_sample_threshold,
+                            config.perf_sample_max_step)
+        if step > 1 and _packet_uid % step:
+            return
+
     summary = pkt.summary()
     line = f"[{_packet_uid:06d}] {summary} - {datetime.now():%d/%m/%Y %H:%M:%S}"
 
@@ -467,14 +507,10 @@ def pkt_process(pkt):
     if pcap_rotator is not None:
         pcap_rotator.write(pkt)  # file bornée : jamais bloquant
 
-    _count_protocol(pkt)
-    now = time.time()
-
     # Détection par règles (logique pure, retourne les messages d'alerte).
-    local_srcs = {_host_ip(active_iface)} if active_iface else ()
     for rule_detector in RULE_DETECTORS:
         for src_ip, dst_ip, message in rule_detector.feed(
-            pkt, now, local_srcs
+            pkt, now, local_sources
         ):
             attacker_score.credit(src_ip, now)
             _emit_alert(message, src_ip, dst_ip)
@@ -488,6 +524,7 @@ def pkt_process(pkt):
                 _handle_ml_detection(detection)
 
     _purge_ml_alerts(now)
+    metrics.observe(time.perf_counter() - started)
 
 
 def _handle_ml_detection(detection):
@@ -498,7 +535,7 @@ def _handle_ml_detection(detection):
     global _ml_alert_count
 
     src_ip, dst_ip = detection["src"], detection["dst"]
-    if src_ip == _host_ip(active_iface):
+    if src_ip in local_sources:
         return  # notre propre trafic n'est pas une menace
 
     now = time.time()
@@ -557,7 +594,11 @@ sniffer = Sniffer(
 
 
 def start_capture(iface, bpf_filter):
-    """Remet l'état à zéro et démarre la capture sur l'interface donnée."""
+    """Remet l'état à zéro et démarre la capture sur les interfaces données.
+
+    ``iface`` accepte plusieurs noms séparés par des virgules (capture
+    multi-interfaces simultanée).
+    """
     global active_iface, _pkt_limit_warned, _purge_counter, _ml_alert_count
 
     packets.clear()
@@ -575,13 +616,24 @@ def start_capture(iface, bpf_filter):
     _purge_counter = 0
     ml.reset()
     active_iface = iface
+
+    # IPs locales de chaque interface capturée (exclues des alertes).
+    local_sources.clear()
+    for name in iface.split(","):
+        ip = _host_ip(name.strip())
+        if ip:
+            local_sources.add(ip)
+
     if pcap_rotator is not None:
         pcap_rotator.start()
 
     sniffer.start(iface, bpf_filter)
+    label = " », « ".join(n.strip() for n in iface.split(",") if n.strip())
     add_log(
-        f"Capture démarrée sur « {iface} »"
+        f"Capture démarrée sur « {label} »"
         + (f" (filtre BPF : {bpf_filter})" if bpf_filter else "")
+        + (f" — {len(sniffer.ifaces)} interfaces simultanées"
+           if len(sniffer.ifaces) > 1 else "")
     )
 
 
@@ -607,7 +659,8 @@ def apply_capture_ui(active):
         disabled=not active,
     )
     window["-savepcap-"].update(disabled=active)
-    window["-COMBO-"].update(disabled=active)
+    # La sélection multiple désactive la liste déroulante.
+    window["-COMBO-"].update(disabled=active or _capture_all)
     window["-FILTERED-"].update(disabled=active)
     window["-apply-"].update(disabled=active)
 
@@ -704,6 +757,7 @@ def _show_dashboard():
         alert_count=_session_alert_count(),
         ml_alert_count=_ml_alert_count,
         ml_flows=ml.flows_count() if ml.enabled else 0,
+        perf=metrics.snapshot(),
     )
     sg.popup_scrolled(text, title="Tableau de bord", size=(62, 22))
 
@@ -791,11 +845,43 @@ def _maybe_daily_report():
     _send_daily_report(now.date())
 
 
+def _watchdog_tick():
+    """Contrôle périodique des threads de capture (arrêt involontaire)."""
+    global _last_watchdog
+    if not sniffer.wanted:
+        return
+    now = time.time()
+    if now - _last_watchdog < config.perf_watchdog_interval:
+        return
+    _last_watchdog = now
+    restarted = sniffer.check()
+    if restarted:
+        add_log(
+            "Watchdog : thread de capture relancée sur "
+            + ", ".join(restarted) + "."
+        )
+    elif sniffer.failed:
+        add_log(
+            "Watchdog : interface(s) en échec : "
+            + ", ".join(sniffer.failed)
+            + " (redémarrage manuel nécessaire)."
+        )
+
+
+def _iface_label():
+    """Nom d'interface affiché (« Toutes (3) » pour une capture multiple)."""
+    value = active_iface or capiface
+    names = [n.strip() for n in value.split(",") if n.strip()]
+    if len(names) > 1:
+        return f"Toutes ({len(names)})"
+    return names[0] if names else value
+
+
 def _status_text():
     kept = len(packets)
     state = "● Capture en cours" if sniffer.wanted else "○ En attente"
     text = (
-        f"{state}  |  Interface : {active_iface or capiface}  |  "
+        f"{state}  |  Interface : {_iface_label()}  |  "
         f"Paquets : {packets.total} capturés / {kept} conservés "
         f"(limite {MAX_PACKETS})"
     )
@@ -806,6 +892,17 @@ def _status_text():
             f"  |  IA : {ml.flows_count()} flux suivis"
             f" · {_ml_alert_count} détection(s)"
         )
+    # Performance : temps de traitement, débit, mémoire du processus.
+    snap = metrics.snapshot()
+    text += (
+        f"  |  {snap['avg_us']:.0f} µs/paquet"
+        f" · {snap['rate']:.0f} p/s"
+        f" · {snap['memory_mb']:.0f} Mo"
+    )
+    if snap["sampled_out"]:
+        text += f" · échantillonné {snap['sampled_out']:.0f}"
+    if sniffer.failed:
+        text += f"  |  ⚠ iface en échec : {', '.join(sniffer.failed)}"
     top = attacker_score.top(time.time(), limit=1)
     if top:
         text += f"  |  ⚠ Top suspect : {top[0][0]} (score {top[0][1]})"
@@ -813,6 +910,17 @@ def _status_text():
 
 
 _seen_version = -1
+
+
+def _scroll_packets_to_end():
+    """Défile jusqu'à la dernière ligne (le widget virtuel n'a pas de
+    ``scroll_to_index`` : on demande à Tk de rendre la dernière ligne)."""
+    try:
+        items = window["-pktsall-"].Widget.get_children()
+        if items:
+            window["-pktsall-"].Widget.see(items[-1])
+    except Exception:  # fenêtre en cours de fermeture, widget absent…
+        pass
 
 
 def refresh_display():
@@ -834,10 +942,12 @@ def refresh_display():
         visible_packets = packets.snapshot(MAX_VISIBLE)
 
     if changed:
+        # Table virtuelle : une seule colonne de chaînes, mise à jour
+        # uniquement quand un paquet est arrivé.
         window["-pktsall-"].update(
-            values=[line for _, line, _ in visible_packets],
-            scroll_to_index=len(visible_packets) - 1,
+            values=[[line] for _, line, _ in visible_packets]
         )
+        _scroll_packets_to_end()
 
     if _alerts_dirty:
         _alerts_dirty = False
@@ -898,7 +1008,7 @@ draw_figure(window["-CANVAS-"].TKCanvas, fig)
 # ---------------------------------------------------------------------------
 def main():
     """Boucle d'événements de l'application."""
-    global capiface
+    global capiface, _capture_all
 
     while True:
         event, values = window.read(timeout=UI_REFRESH_MS)
@@ -908,6 +1018,11 @@ def main():
 
         if event == "-COMBO-":
             capiface = values["-COMBO-"]
+
+        elif event == "-allif-":
+            _capture_all = bool(values["-allif-"])
+            if not sniffer.wanted:
+                window["-COMBO-"].update(disabled=_capture_all)
 
         elif event == "-apply-":
             bpf = values["-FILTERED-"]
@@ -919,7 +1034,8 @@ def main():
 
         elif event == "-startcap-":
             apply_capture_ui(True)
-            start_capture(capiface, values["-FILTERED-"])
+            target = ",".join(ifaces) if _capture_all else capiface
+            start_capture(target, values["-FILTERED-"])
 
         elif event == "-stopcap-":
             apply_capture_ui(False)
@@ -959,9 +1075,12 @@ def main():
                         add_log(f"Échec de sauvegarde : {exc}")
 
         elif event == "-pktsall-" and values["-pktsall-"]:
-            selected = values["-pktsall-"][0]
-            packet = next(
-                (pkt for _, line, pkt in visible_packets if line == selected), None
+            # La Table renvoie des INDEX de lignes (widget virtuel) :
+            # ils correspondent 1:1 à visible_packets.
+            index = values["-pktsall-"][0]
+            packet = (
+                visible_packets[index][2]
+                if 0 <= index < len(visible_packets) else None
             )
             if packet is None:
                 add_log("Paquet expiré (liste rafraîchie) : détail indisponible.")
@@ -996,6 +1115,7 @@ def main():
         pump_ui()
         refresh_display()
         _maybe_daily_report()
+        _watchdog_tick()
 
     stop_capture()
     try:

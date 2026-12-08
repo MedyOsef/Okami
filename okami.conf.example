@@ -70,6 +70,16 @@ max_mb = 100
 # Paquets en attente d'écriture (au-delà : écartés, la capture reste libre)
 queue_size = 2000
 
+[Performance]
+# Échantillonnage automatique : au-delà de sample_threshold_pps, un paquet
+# sur N est écarté de la détection et de l'affichage (tout reste compté).
+sample = true
+sample_threshold_pps = 5000
+# Pas maximal d'échantillonnage (1, 2, 4, 8… : plafond du doublement)
+sample_max_step = 8
+# Intervalle du watchdog des threads de capture, en secondes
+watchdog_interval = 5.0
+
 [Rules]
 # Seuils des règles de détection — fenêtre glissante en secondes
 window = 20.0

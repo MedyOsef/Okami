@@ -38,6 +38,10 @@ for _suffix in ("", "-wal", "-shm"):
 config.storage_enabled = True
 config.storage_db_path = _TEST_DB
 
+# Échantillonnage désactivé pour les tests : chaque paquet doit être traité
+# (les seuils de détection en dépendent).
+config.perf_sample = False
+
 from okami.ui import app as okami  # noqa: E402  (l'import crée la fenêtre, d'où l'ordre)
 
 
@@ -121,13 +125,10 @@ def main():
     check("barre_d_etat", "Capture en cours" in okami._status_text(),
           okami._status_text())
 
-    # Les listbox sont bien alimentées (valeurs lues depuis l'élément Tk).
-    try:
-        widget = okami.window["-pktsall-"].Widget
-        shown = widget.size()
-    except AttributeError:
-        shown = len(okami.window["-pktsall-"].get_listbox_widget().get(0, "end"))
-    check("listbox_paquets_remplie", shown > 0, shown)
+    # Le widget virtuel (ttk.Treeview) est bien alimenté.
+    widget = okami.window["-pktsall-"].Widget
+    shown = len(widget.get_children())
+    check("table_paquets_remplie", shown > 0, shown)
 
     print("\n5. Limitation mémoire : la liste affichée est bornée")
     for _ in range(okami.MAX_VISIBLE + 50):
@@ -138,6 +139,19 @@ def main():
           len(okami.visible_packets))
     check("stockage_borne_a_MAX_PACKETS",
           len(okami.packets) <= okami.MAX_PACKETS, len(okami.packets))
+
+    print("\n5bis. Mesures de performance (temps, débit, mémoire)")
+    snap = okami.metrics.snapshot()
+    check("metrique_paquets", snap["packets"] >= 5_000, snap["packets"])
+    check("metrique_traites", snap["processed"] >= 5_000, snap["processed"])
+    check("metrique_sans_echantillonnage", snap["sampled_out"] == 0,
+          snap["sampled_out"])
+    check("metrique_temps_positif", snap["avg_us"] > 0, snap["avg_us"])
+    check("metrique_memoire", snap["memory_mb"] > 0, snap["memory_mb"])
+    check("barre_etat_perf", "µs/paquet" in okami._status_text(),
+          okami._status_text())
+    check("watchdog_innocent", okami.sniffer.check() == [],
+          "la thread de capture tourne : rien à relancer")
 
     print("\n6. Arrêt puis redémarrage (remise à zéro de l'état)")
     okami.stop_capture()

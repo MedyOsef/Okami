@@ -87,8 +87,13 @@ def build_dashboard(
     alert_count: int,
     ml_alert_count: int = 0,
     ml_flows: int = 0,
+    perf: dict | None = None,
 ) -> str:
-    """Tableau de bord instantané affiché dans un popup."""
+    """Tableau de bord instantané affiché dans un popup.
+
+    ``perf`` : copie de ``Metrics.snapshot()`` (temps de traitement, débit,
+    mémoire) — section omise si absente ou vide.
+    """
     hours, rem = divmod(int(uptime_seconds), 3_600)
     minutes, seconds = divmod(rem, 60)
     protos = sorted(
@@ -114,6 +119,26 @@ def build_dashboard(
     ]
     if ml_flows:
         lines.append(f"Flux IA suivis    : {ml_flows}")
+
+    if perf:
+        lines += ["", "Performances :"]
+        lines.append(
+            f"Traitement         : {perf.get('avg_us', 0):.0f} µs/paquet"
+            f" (moyenne mobile {perf.get('ewma_us', 0):.0f},"
+            f" max {perf.get('max_us', 0):.0f})"
+        )
+        lines.append(
+            f"Débit mesuré       : {perf.get('rate', 0):.0f} paquets/s"
+            f" · traités {int(perf.get('processed', 0))}"
+            f" / {int(perf.get('packets', 0))} reçus"
+        )
+        sampled = int(perf.get("sampled_out", 0))
+        if sampled:
+            lines.append(
+                f"Échantillonnés     : {sampled} paquet(s) non traités"
+                " (débit élevé)"
+            )
+        lines.append(f"Mémoire résidente  : {perf.get('memory_mb', 0):.0f} Mo")
 
     lines += ["", "Protocoles :"]
     if protos:

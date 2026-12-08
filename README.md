@@ -31,6 +31,15 @@ l'interface et, si vous le souhaitez, sur Discord.
   pas les autres, tout passe par une thread dédiée.
 - **Rotation des PCAP** (`[Pcap]`) : écriture continue sur disque en
   fichiers de 100 Mo → capture illimitée sans croissance mémoire.
+- **Performances** (section `[Performance]`) : liste des paquets en
+  **widget virtuel** (5 000 lignes sans reconstruction complète),
+  **échantillonnage automatique** au-delà d'un débit seuil (un paquet
+  sur 2/4/8 est écarté, tout reste compté), **watchdog** qui relance les
+  threads de capture arrêtées sans prévenir, et **mesures** en barre
+  d'état (µs/paquet, débit, mémoire résidente).
+- **Multi-interfaces** : case « Toutes les interfaces » → une thread de
+  capture par interface en simultané, IPs locales de chacune exclues des
+  alertes, interface en échec signalée sans arrêter les autres.
 - **Détection par IA** : suivi des flux (5-tuple), reconstruction des
   **15 features NSL-KDD** attendues par le modèle, inférence XGBoost
   **tous les N paquets** (pas par paquet), panneau *MENACES IA* dédié.
@@ -90,6 +99,8 @@ cp okami.conf.example okami.conf   # Windows : copy okami.conf.example okami.con
 | `[Notify]`  | `telegram_*`, `slack_webhook` | canaux Telegram et Slack |
 | `[Notify]`  | `smtp_*`, `email_*` | envoi d'alertes par e-mail |
 | `[Pcap]`    | `enabled` / `max_mb` / `dir` | rotation des captures sur disque |
+| `[Performance]` | `sample` / `sample_threshold_pps` | échantillonnage au-delà du débit |
+| `[Performance]` | `watchdog_interval` | fréquence du contrôle des threads |
 
 > **Secrets** : `okami.conf` n'est **jamais** commité (ignoré par git). Pour
 > garder le webhook hors de tout fichier, exportez la variable
@@ -108,15 +119,16 @@ python okami.py     # en administrateur sous Windows (Npcap l'exige)
 ## Tests
 
 ```powershell
-python -m pytest        # 103 tests unitaires, sans fenêtre ni capture (~7 s)
+python -m pytest        # 122 tests unitaires, sans fenêtre ni capture (~8 s)
 python test_okami.py    # tests d'intégration : fenêtre + capture réelle
 ```
 
 Les tests unitaires couvrent toutes les règles de détection (scans,
 recon, floods, désynchronisation, score) sur paquets synthétiques, le
 bornage mémoire, la persistance SQLite et ses exports, les rapports et
-canaux de notification, la rotation des PCAP, la lecture de configuration
-et l'extraction des 15 features / l'inférence IA.
+canaux de notification, la rotation des PCAP, les mesures de performance
+et le watchdog de capture, la lecture de configuration et l'extraction
+des 15 features / l'inférence IA.
 
 ## Architecture
 
@@ -127,7 +139,8 @@ okami/
 ├── ml.py                suivi de flux, 15 features NSL-KDD, inférence XGBoost
 ├── core/
 │   ├── packets.py       stockage de paquets borné et thread-safe
-│   ├── capture.py       thread de capture unique (Scapy), callbacks purs
+│   ├── capture.py       threads de capture (multi-interfaces + watchdog)
+│   ├── metrics.py       temps de traitement, débit, échantillonnage
 │   └── pcap_writer.py   rotation des PCAP (fichiers tournants de 100 Mo)
 ├── detection/
 │   ├── rules.py          RuleSet : seuils lus dans okami.conf [Rules]

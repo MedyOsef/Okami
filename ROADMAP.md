@@ -185,13 +185,21 @@ paquets → suivi de flux (5-tuple) → 15 features NSL-KDD → XGBoost → (lab
 
 ### Lot 8 — Performances et robustesse
 
-- Listbox → widget virtuel (`sg.Table` ou `ttk.Treeview`) : défilement de
-  dizaines de milliers de lignes sans reconstruction complète.
-- Échantillonnage automatique au-delà d'un seuil de paquets/s.
-- Capture multi-interfaces simultanée.
-- Watchdog de la thread de capture (détection d'arrêt involontaire + redémarrage).
-- Mesure : temps de traitement par paquet, file d'attente, mémoire (affiché
-  dans la barre d'état).
+- ✅ **Listbox → widget virtuel** : `sg.Table` (ttk.Treeview) pour les
+  paquets, mise à jour seulement quand un paquet arrive, 5 000 lignes
+  affichées sans reconstruction complète.
+- ✅ **Échantillonnage automatique** : `sample_threshold_pps` (5 000/s) →
+  un paquet sur 2/4/8 écarté de la détection et de l'affichage (tout
+  reste compté), pas calculé par `sample_step`.
+- ✅ **Capture multi-interfaces** : une thread par interface dans
+  `Sniffer` (« Toutes les interfaces »), IPs locales de chaque interface
+  exclues, interface en échec isolée sans arrêter les autres.
+- ✅ **Watchdog** : `Sniffer.check()` relance une thread morte sans
+  prévenir (contrôle toutes les `watchdog_interval` s, journalisé).
+- ✅ **Mesures** : `okami/core/metrics.py` — µs/paquet (moyenne, moyenne
+  mobile, max), débit, mémoire résidente, paquets échantillonnés →
+  barre d'état + section « Performances » du tableau de bord.
+- ✅ Tests : 122 tests pytest, `ruff` + `mypy` nuls, intégration 70/70.
 
 ---
 
@@ -215,7 +223,7 @@ paquets → suivi de flux (5-tuple) → 15 features NSL-KDD → XGBoost → (lab
 | ✅ 3 | **5 — Architecture + tests** | Fait le 07/12/2026 |
 | ✅ 4 | **6 — Détection élargie** | Fait le 07/12/2026 |
 | ✅ 5 | **7 — Persistance / rapports** | Fait le 08/12/2026 |
-| 🟡 6 | **8 — Performances** | Nécessaire si trafic élevé |
+| ✅ 6 | **8 — Performances** | Fait le 08/12/2026 |
 | 🟢 7 | **9 — Packaging** | Diffusion du projet |
 
 **Dette à enchaîner en parallèle (rapide)** : ~~D2 (installer `xgboost`)~~ ✅,
