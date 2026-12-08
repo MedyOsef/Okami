@@ -24,7 +24,11 @@ from __future__ import annotations
 import threading
 import time
 
-import scapy.all as scp
+import scapy.all as scp  # import complet : enregistre toutes les couches
+
+# Scapy (pkt.summary() affiche alors DNS/HTTP/… au lieu d'un simple UDP) ;
+# les modules du projet importent ensuite leurs couches explicitement
+# (scapy.layers.inet / l2 — compatible mypy depuis py.typed de scapy).
 
 
 class Sniffer:

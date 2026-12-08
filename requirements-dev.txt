@@ -6,3 +6,4 @@
 pytest==9.2.0      # tests unitaires (dossier tests/, sans fenêtre)
 ruff==0.17.6       # lint + organisation des imports
 mypy==2.4.1        # typage statique du package okami/
+pyinstaller==6.22.3  # exécutable autonome (python build_exe.py)

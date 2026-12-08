@@ -19,7 +19,8 @@ from __future__ import annotations
 
 from datetime import datetime
 
-import scapy.all as scp
+from scapy.layers.inet import ICMP, IP, TCP, UDP
+from scapy.layers.l2 import ARP
 
 from .rules import DEFAULT_RULES, RuleSet
 
@@ -43,10 +44,10 @@ class ReconDetector:
         messages: list[tuple] = []
         r = self.rules
 
-        if pkt.haslayer(scp.ARP) and pkt[scp.ARP].op == 1:
+        if pkt.haslayer(ARP) and pkt[ARP].op == 1:
             # ARP « who-has » : découverte d'hôte (arping).
-            src_ip = pkt[scp.ARP].psrc
-            target = pkt[scp.ARP].pdst
+            src_ip = pkt[ARP].psrc
+            target = pkt[ARP].pdst
             if src_ip not in local_srcs:
                 hits = self._track(self._arp_hosts, src_ip, target, now)
                 if len(hits) >= r.arp_threshold:
@@ -55,18 +56,18 @@ class ReconDetector:
                         f"{len(hits)} cibles", now, local_srcs,
                     ))
 
-        if not pkt.haslayer(scp.IP):
+        if not pkt.haslayer(IP):
             self._tick(now)
             return messages
 
-        src_ip = pkt[scp.IP].src
-        dst_ip = pkt[scp.IP].dst
+        src_ip = pkt[IP].src
+        dst_ip = pkt[IP].dst
         if src_ip in local_srcs:
             self._tick(now)
             return messages
 
-        if pkt.haslayer(scp.UDP):
-            dport = int(pkt[scp.UDP].dport)
+        if pkt.haslayer(UDP):
+            dport = int(pkt[UDP].dport)
             hits = self._track(self._udp_ports, src_ip, dport, now)
             if len(hits) >= r.udp_threshold:
                 self._append(messages, self._alert(
@@ -74,8 +75,8 @@ class ReconDetector:
                     f"{len(hits)} ports différents", now, local_srcs,
                 ))
 
-        elif pkt.haslayer(scp.ICMP):
-            icmp = pkt[scp.ICMP]
+        elif pkt.haslayer(ICMP):
+            icmp = pkt[ICMP]
             if icmp.type == 8:  # echo-request uniquement (ping)
                 hits = self._track(self._icmp_hosts, src_ip, dst_ip, now)
                 if len(hits) >= r.icmp_threshold:
@@ -84,8 +85,8 @@ class ReconDetector:
                         f"{len(hits)} hôtes différents", now, local_srcs,
                     ))
 
-        if pkt.haslayer(scp.TCP) and (
-            int(pkt[scp.TCP].dport) == 0 or int(pkt[scp.TCP].sport) == 0
+        if pkt.haslayer(TCP) and (
+            int(pkt[TCP].dport) == 0 or int(pkt[TCP].sport) == 0
         ):
             stamps = self._port0.setdefault(src_ip, [])
             stamps.append(now)

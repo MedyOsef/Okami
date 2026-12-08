@@ -1,9 +1,65 @@
 # ---------------------------------------------------------------------------
-# Configuration des outils de développement du projet Ōkami
+# Packaging et configuration des outils de développement du projet Ōkami
+#   pip install . / pipx install .  -> point d'entrée « okami »
 #   pytest : tests unitaires (sans fenêtre)  -> python -m pytest
 #   ruff   : lint et format                  -> python -m ruff check .
-#   mypy   : typage statique                 -> python -m mypy okami
+#   mypy   : typage statique                 -> python -m mypy
 # ---------------------------------------------------------------------------
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "okami"
+version = "1.0.0"
+description = "IDS assisté par intelligence artificielle (capture Scapy, détections par règles et XGBoost, interface FreeSimpleGUI)"
+readme = "README.md"
+license = { file = "LICENSE" }
+authors = [{ name = "Kamosis" }]
+requires-python = ">=3.12"
+keywords = ["ids", "intrusion-detection", "scapy", "xgboost", "network-security"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Win32 (MS Windows)",
+    "Intended Audience :: System Administrators",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Security",
+]
+# Source unique des dépendances d'exécution (requirements.txt en dérivera
+# pour les installs classiques) : setuptools ne lit que ce tableau.
+dependencies = [
+    "FreeSimpleGUI==5.3.0.post1",
+    "scapy==2.6.1",
+    "psutil==6.0.0",
+    "matplotlib==3.9.2",
+    "pillow==10.4.0",
+    "discord-webhook==1.3.1",
+    "requests==2.32.3",
+    "joblib==1.4.2",
+    "numpy==2.1.0",
+    "scikit-learn==1.5.1",
+    "xgboost>=2.0",
+]
+
+[project.urls]
+Repository = "https://github.com/MedyOsef/Okami"
+
+# « gui-scripts » : sous Windows, la commande okami démarre sans console
+# noire (pythonw) — les erreurs fatales passent par okami/cli.py (message box).
+[project.gui-scripts]
+okami = "okami.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["okami*"]
+exclude = ["tests*", "nsl-kdd*", "docs*"]
+
+# Ressources embarquées avec le package : modèle IA et interface graphique
+# (okami/model/, okami/assets/ — même emplacement en source, pip et exe).
+[tool.setuptools.package-data]
+okami = ["model/*.pkl", "assets/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -2,7 +2,7 @@
 Tests unitaires de l'extraction de features et de l'inférence (okami.ml).
 
 Le module est importable sans fenêtre ; le modèle est chargé depuis
-``model/*.pml`` au premier import (s'il est absent, les tests le sautent).
+``okami/model/*.pkl`` au premier import (s'il est absent, les tests le sautent).
 """
 import pytest
 from scapy.all import IP, TCP, Raw

@@ -9,9 +9,9 @@ FreeSimpleGUI==5.3.0.post1  # fork gratuit (LGPL) de PySimpleGUI
                             # bloque au démarrage si la clé est expirée
 
 # Capture et analyse réseau
-scapy==2.6.0rc1             # NOTE : release candidate, passer en 2.6.0 stable
+scapy==2.6.1                # NOTE : version stable (D7 — plus de release
+                            # candidate 2.6.0rc1)
 psutil==6.0.0
-pyshark==0.6                # optionnel
 
 # Visualisation
 matplotlib==3.9.2

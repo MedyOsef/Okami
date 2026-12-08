@@ -19,7 +19,7 @@ from __future__ import annotations
 from collections import deque
 from datetime import datetime
 
-import scapy.all as scp
+from scapy.layers.inet import ICMP, IP, TCP, UDP
 
 from .rules import DEFAULT_RULES, RuleSet
 
@@ -38,20 +38,20 @@ class FloodDetector:
     def feed(self, pkt, now: float, local_srcs=()) -> list[tuple]:
         """Traite un paquet et retourne les alertes produites."""
         messages: list[tuple] = []
-        if not pkt.haslayer(scp.IP):
+        if not pkt.haslayer(IP):
             return messages
 
-        src_ip = pkt[scp.IP].src
-        dst_ip = pkt[scp.IP].dst
+        src_ip = pkt[IP].src
+        dst_ip = pkt[IP].dst
         if src_ip in local_srcs:
             return messages
 
         r = self.rules
-        if pkt.haslayer(scp.TCP) and int(pkt[scp.TCP].flags) & 0x02:
+        if pkt.haslayer(TCP) and int(pkt[TCP].flags) & 0x02:
             kind, rate = "SYN flood", r.syn_flood_rate
-        elif pkt.haslayer(scp.UDP):
+        elif pkt.haslayer(UDP):
             kind, rate = "UDP flood", r.udp_flood_rate
-        elif pkt.haslayer(scp.ICMP):
+        elif pkt.haslayer(ICMP):
             kind, rate = "ICMP flood", r.icmp_flood_rate
         else:
             kind = None

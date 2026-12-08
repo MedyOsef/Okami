@@ -1,7 +1,7 @@
 """
 Détection de menaces par apprentissage automatique (XGBoost).
 
-Le modèle ``model/xgboost_model.pkl`` a été entraîné sur NSL-KDD
+Le modèle ``okami/model/xgboost_model.pkl`` a été entraîné sur NSL-KDD
 (``nsl-kdd/traning.ipynb``) à partir de **15 features « connectivity-based »**.
 Ce module reconstruit ces 15 features en temps réel à partir du trafic
 capturé, puis lance l'inférence **par flux** (pas par paquet, pour limiter
@@ -23,15 +23,15 @@ from collections import deque
 
 import joblib
 import numpy as np
-import scapy.all as scp
+from scapy.layers.inet import ICMP, IP, TCP, UDP
 
 from . import config
 
 # ---------------------------------------------------------------------------
 # Modèle
 # ---------------------------------------------------------------------------
-MODEL_FILE = config.BASE_DIR / "model" / "xgboost_model.pkl"
-LABEL_FILE = config.BASE_DIR / "model" / "label_encoder.pkl"
+MODEL_FILE = config.PACKAGE_DIR / "model" / "xgboost_model.pkl"
+LABEL_FILE = config.PACKAGE_DIR / "model" / "label_encoder.pkl"
 
 _model = None
 _label_encoder = None
@@ -239,22 +239,22 @@ def _service_port(sport, dport):
 def observe(pkt, now=None):
     """Met à l'état le flux du paquet. À appeler pour chaque paquet capturé."""
     global _since_check
-    if not enabled or not pkt.haslayer(scp.IP):
+    if not enabled or not pkt.haslayer(IP):
         return
-    ip = pkt[scp.IP]
-    if pkt.haslayer(scp.TCP):
+    ip = pkt[IP]
+    if pkt.haslayer(TCP):
         proto = "tcp"
-        l4 = pkt[scp.TCP]
+        l4 = pkt[TCP]
         sport, dport, flags = int(l4.sport), int(l4.dport), int(l4.flags)
         icmp_type = None
-    elif pkt.haslayer(scp.UDP):
+    elif pkt.haslayer(UDP):
         proto = "udp"
-        l4 = pkt[scp.UDP]
+        l4 = pkt[UDP]
         sport, dport, flags = int(l4.sport), int(l4.dport), 0
         icmp_type = None
-    elif pkt.haslayer(scp.ICMP):
+    elif pkt.haslayer(ICMP):
         proto = "icmp"
-        l4 = pkt[scp.ICMP]
+        l4 = pkt[ICMP]
         sport = dport = flags = 0
         icmp_type = int(l4.type)
     else:

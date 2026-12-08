@@ -16,10 +16,28 @@ from datetime import date
 from pathlib import Path
 
 # Racine du projet : ce module vit dans okami/, d'où le « parent.parent »
-# (le reste du code (conf, modèle, assets) se trouve à la racine).
+# (okami.conf et les outils du dépôt se trouvent à la racine).
 BASE_DIR = Path(__file__).resolve().parent.parent
-CONFIG_FILE = BASE_DIR / "okami.conf"
+# Dossier du package : modèle et assets sont DANS le package (okami/model,
+# okami/assets) — un seul emplacement pour la source, pip install et
+# l'exécutable PyInstaller (les ressources embarquées suivent __file__).
+PACKAGE_DIR = Path(__file__).resolve().parent
 IS_WINDOWS = platform.system() == "Windows"
+
+
+def _find_config(env_path: str = "", cwd: Path | None = None) -> Path:
+    """Chemin d'``okami.conf`` : variable ``OKAMI_CONF``, dossier courant,
+    puis racine du projet (dépôt source)."""
+    if env_path:
+        return Path(env_path).expanduser()
+    cwd = Path.cwd() if cwd is None else cwd
+    local = cwd / "okami.conf"
+    if local.exists():
+        return local
+    return BASE_DIR / "okami.conf"
+
+
+CONFIG_FILE = _find_config(os.environ.get("OKAMI_CONF", "").strip())
 
 # Replis utilisés quand okami.conf n'indique rien d'utilisable sur ce système.
 if IS_WINDOWS:

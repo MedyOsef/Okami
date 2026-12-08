@@ -116,10 +116,26 @@ cp okami.conf.example okami.conf   # Windows : copy okami.conf.example okami.con
 python okami.py     # en administrateur sous Windows (Npcap l'exige)
 ```
 
+**Alternatives d'installation** (lot 9) :
+
+```powershell
+pip install .        # puis : okami   — commande graphique, sans console
+pipx install .       # environnement isolé (recommandé sur un poste dédié)
+python build_exe.py  # exécutable autonome → dist/Okami/Okami.exe
+```
+
+Le modèle IA et l'interface sont **embarqués dans le paquet**
+(`okami/model/`, `okami/assets/`) : rien à copier à côté de
+l'installation, la même règle de chemin (`config.PACKAGE_DIR`) valant
+pour la source, `pip install` et l'exécutable. `okami.conf` est
+recherché dans l'ordre : variable d'environnement `OKAMI_CONF`, dossier
+courant, puis racine du dépôt — sans aucun fichier,Ōkami démarre avec
+les réglages par défaut (un message le signale dans le panneau de log).
+
 ## Tests
 
 ```powershell
-python -m pytest        # 122 tests unitaires, sans fenêtre ni capture (~8 s)
+python -m pytest        # 131 tests unitaires, sans fenêtre ni capture (~8 s)
 python test_okami.py    # tests d'intégration : fenêtre + capture réelle
 ```
 
@@ -127,16 +143,20 @@ Les tests unitaires couvrent toutes les règles de détection (scans,
 recon, floods, désynchronisation, score) sur paquets synthétiques, le
 bornage mémoire, la persistance SQLite et ses exports, les rapports et
 canaux de notification, la rotation des PCAP, les mesures de performance
-et le watchdog de capture, la lecture de configuration et l'extraction
-des 15 features / l'inférence IA.
+et le watchdog de capture, la lecture de configuration, le packaging
+(pyproject, ressources embarquées) et l'extraction des 15 features /
+l'inférence IA.
 
 ## Architecture
 
 ```
-okami.py                 point d'entrée (python okami.py)
+okami.py                 point d'entrée source (python okami.py)
 okami/
 ├── config.py            lecture unique d'okami.conf (seul endroit qui lit le fichier)
+├── cli.py               point d'entrée « okami » installé (boîte d'erreur fatale)
 ├── ml.py                suivi de flux, 15 features NSL-KDD, inférence XGBoost
+├── model/               xgboost_model.pkl + label_encoder.pkl (NSL-KDD)
+├── assets/              logo et icône (embarqués dans le paquet)
 ├── core/
 │   ├── packets.py       stockage de paquets borné et thread-safe
 │   ├── capture.py       threads de capture (multi-interfaces + watchdog)
@@ -158,7 +178,7 @@ okami/
 └── ui/
     └── app.py           fenêtre FreeSimpleGUI + boucle d'événements
 tests/                   tests pytest (aucune fenêtre ouverte)
-model/                   xgboost_model.pkl + label_encoder.pkl (NSL-KDD)
+build_exe.py             construction de l'exécutable PyInstaller
 nsl-kdd/                 notebook d'entraînement (non versionné)
 ```
 
@@ -169,6 +189,18 @@ messages dans une file (`ui_queue`) ; seule la boucle d'événements les appliqu
 
 Chaque push lance `.github/workflows/ci.yml` : `ruff` (lint), `mypy` (typage)
 et `pytest` (tests unitaires).
+
+## Contribuer
+
+1. Fourchette puis branche courte et ciblée (un lot de la
+   [ROADMAP](ROADMAP.md) par branche).
+2. Avant de proposer : `python -m ruff check .`, `python -m mypy`,
+   `python -m pytest` — les trois doivent passer, puis
+   `python test_okami.py` (intégration, fenêtre réelle).
+3. Aucun secret dans les commits : `okami.conf` est ignoré, le webhook vit
+   dans `OKAMI_WEBHOOK_URL`.
+4. Mettez à jour `README.md` (fonctionnalités, arborescence) et
+   `ROADMAP.md` (lot coché) dans le même commit que le code.
 
 ## Avertissement
 

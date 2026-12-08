@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-import scapy.all as scp
+from scapy.layers.inet import IP, TCP
 
 from .rules import DEFAULT_RULES, RuleSet
 
@@ -59,10 +59,10 @@ class DesyncDetector:
         """Traite un paquet et retourne les alertes produites."""
         messages: list[tuple] = []
         r = self.rules
-        if not pkt.haslayer(scp.IP) or not pkt.haslayer(scp.TCP):
+        if not pkt.haslayer(IP) or not pkt.haslayer(TCP):
             return messages
 
-        ip, tcp = pkt[scp.IP], pkt[scp.TCP]
+        ip, tcp = pkt[IP], pkt[TCP]
         src_ip, dst_ip = ip.src, ip.dst
         if src_ip in local_srcs:
             return messages

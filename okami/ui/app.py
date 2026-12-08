@@ -23,10 +23,11 @@ import FreeSimpleGUI as sg
 import matplotlib.animation as animation
 import matplotlib.pyplot as plt
 import psutil
-import scapy.all as scp
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from PIL import Image
 from scapy.arch import get_if_list
+from scapy.layers.inet import ICMP, TCP, UDP
+from scapy.utils import wrpcap
 
 from .. import config, ml
 from ..alerting import channels as notify
@@ -142,11 +143,16 @@ _host_ip_cache: dict[str, str | None] = {}
 # Utilitaires
 # ---------------------------------------------------------------------------
 def resize_image(image_path, new_width, new_height):
-    """Redimensionne le logo et renvoie le chemin du fichier produit."""
+    """Redimensionne le logo et renvoie le chemin du fichier produit.
+
+    Le fichier vit dans ``config.log_dir`` (toujours inscriptible, même
+    avec ``pip install`` — jamais dans le dossier d'installation).
+    """
     image = Image.open(image_path)
     image = image.resize((new_width, new_height))
-    image.save(str(config.BASE_DIR / "resized_image.png"))
-    return str(config.BASE_DIR / "resized_image.png")
+    target = config.log_dir / "resized_image.png"
+    image.save(str(target))
+    return str(target)
 
 
 def get_host_ip(interface):
@@ -197,8 +203,8 @@ if not ifaces:
 capiface = config.interface if config.interface in ifaces else ifaces[0]
 
 # Logo (chemins absolus : l'application fonctionne quel que soit le dossier
-# depuis lequel elle est lancée).
-logo_source = config.BASE_DIR / "assets" / "logo-7.png"
+# depuis lequel elle est lancée ; les assets font partie du package).
+logo_source = config.PACKAGE_DIR / "assets" / "logo-7.png"
 if logo_source.exists():
     logo_file = resize_image(logo_source, 110, 110)
 else:
@@ -362,13 +368,19 @@ layout = [
 window = sg.Window(
     "Ōkami",
     layout,
-    icon=str(config.BASE_DIR / "assets" / "logo.ico"),
+    icon=str(config.PACKAGE_DIR / "assets" / "logo.ico"),
     finalize=True,
     location=(0, 0),
 )
 window.TKroot.geometry("1480x950")
 
 add_log(f"Okami démarré — journal : {config.log_dir}")
+if not config.CONFIG_FILE.exists():
+    add_log(
+        f"Configuration absente ({config.CONFIG_FILE}) : "
+        "réglages par défaut ; copiez okami.conf.example depuis le dépôt "
+        "GitHub (MedyOsef/Okami) vers okami.conf pour personnaliser."
+    )
 if store is not None:
     add_log(
         f"Historique des alertes : {store.db_path} "
@@ -415,11 +427,11 @@ else:
 # Traitement des paquets (exécuté dans la thread de capture)
 # ---------------------------------------------------------------------------
 def _count_protocol(pkt):
-    if pkt.haslayer(scp.TCP):
+    if pkt.haslayer(TCP):
         proto_counts["TCP"] += 1
-    elif pkt.haslayer(scp.UDP):
+    elif pkt.haslayer(UDP):
         proto_counts["UDP"] += 1
-    elif pkt.haslayer(scp.ICMP):
+    elif pkt.haslayer(ICMP):
         proto_counts["ICMP"] += 1
     else:
         proto_counts["Other"] += 1
@@ -1059,7 +1071,7 @@ def main():
                 )
                 if file_path:
                     try:
-                        scp.wrpcap(file_path, to_save)
+                        wrpcap(file_path, to_save)
                         add_log(
                             f"Capture sauvegardée : {file_path} ({len(to_save)} paquets)"
                         )

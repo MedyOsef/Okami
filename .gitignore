@@ -7,8 +7,14 @@ nsl-kdd/
 __pycache__/
 *.py[cod]
 
-# Fichier généré au démarrage par okami.py (redimensionnement du logo)
+# Fichier généré au démarrage (redimensionnement du logo) : il vit
+# maintenant dans le dossier de journal (LOCALAPPDATA), plus à la racine.
 resized_image.png
+
+# Artefacts PyInstaller (python build_exe.py) et setuptools (pip install .)
+build/
+dist/
+*.egg-info/
 
 # Secrets : jamais versionnés (le modèle sans secret est okami.conf.example)
 okami.conf

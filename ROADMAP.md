@@ -44,12 +44,12 @@
 | # | Élément | Risque | Effort |
 |---|---------|--------|--------|
 | ✅ D1 | ~~Webhook Discord en clair~~ → `OKAMI_WEBHOOK_URL` prioritaire, `okami.conf` retiré de git, `okami.conf.example` versionné | Résolu (régénération côté Discord à confirmer) | Faible |
-| ✅ D2 | ~~`xgboost` absent~~ → installé (3.4.1), `model/xgboost_model.pkl` chargé | Résolu | Faible |
+| ✅ D2 | ~~`xgboost` absent~~ → installé (3.4.1), `okami/model/xgboost_model.pkl` chargé | Résolu | Faible |
 | D3 | Le notebook d'entraînement (`nsl-kdd/traning.ipynb`) est **gitignoré** | Source du modèle non versionnée | Faible |
 | ✅ D4 | ~~Fichiers morts~~ → `main.py`, `logs.py`, `test.py`, `test3.py`, `trash.py` supprimés | Résolu | Faible |
 | ✅ D5 | ~~`__pycache__/*.pyc` versionnés~~ → désindexés + `.gitignore` | Résolu | Faible |
 | ✅ D6 | ~~`PySimpleGUI==5.0.6` (licence commerciale)~~ → migration **FreeSimpleGUI** (LGPL) effectuée | Résolu | Moyen |
-| D7 | `scapy==2.6.0rc1` : release candidate | Instabilité possible | Faible |
+| ✅ D7 | ~~`scapy==2.6.0rc1` : release candidate~~ → **2.6.1 stable** (lot 9) | Résolu | Faible |
 | ✅ D8 | ~~Paquet `discordwebhook` en doublon~~ → désinstallé (seul `discord-webhook` reste) | Résolu | Faible |
 | D9 | Logique métier mélangée à la GUI (tout dans `okami.py`) | Non testable | Élevé |
 | D10 | Aucun test, aucun CI, README minimal | Régressions silencieuses | Moyen |
@@ -205,12 +205,26 @@ paquets → suivi de flux (5-tuple) → 15 features NSL-KDD → XGBoost → (lab
 
 ### Lot 9 — Packaging et distribution
 
-- `pyproject.toml` + point d'entrée `okami` (installation `pipx install .`).
-- Exécutable autonome via **PyInstaller** (avec les assets et le modèle).
-- Vérifier la licence PySimpleGUI 5 (D6) → bascule possible sur
-  **FreeSimpleGUI** (fork gratuit, API quasi identique).
-- Passer Scapy en version stable (D7).
-- Documentation : architecture, captures d'écran, guide de contribution.
+- ✅ **`pyproject.toml` complet** : métadonnées, dépendances, build
+  setuptools et point d'entrée **`okami`** en `gui-scripts` (sans console
+  noire ; `okami/cli.py` affiche une boîte d'erreur si le démarrage
+  échoue) → `pip install .` / `pipx install .`.
+- ✅ **Ressources embarquées** : `model/` et `assets/` déplacés dans le
+  package (`okami/model/`, `okami/assets/`, `package-data`) — une seule
+  règle de chemin (`config.PACKAGE_DIR`) pour la source, pip et l'exé.
+- ✅ **Exécutable autonome** : `python build_exe.py` → `dist/Okami/Okami.exe`
+  (PyInstaller fenêtré, onedir ; modèle + assets + icône + chaîne IA
+  `xgboost`/`sklearn` collectés explicitement).
+- ✅ Licence PySimpleGUI 5 (D6) → **FreeSimpleGUI** (faite au lot 5).
+- ✅ **Scapy en version stable** (D7) : `2.6.0rc1` → **2.6.1**, avec
+  imports de couches explicites (`scapy.layers.inet`/`l2`) compatibles
+  `py.typed` (mypy reste à 0).
+- ✅ **Documentation** : README (3 modes d'installation, recherche de
+  `OKAMI_CONF`, arborescence mise à jour, section « Contribuer »,
+  capture d'écran `docs/screenshot.png`) + `okami.conf` absent signalé
+  dans le panneau de log.
+- ✅ Tests : 131 tests pytest (packaging inclus), `ruff` + `mypy` nuls,
+  intégration 70/70 ; `pip install .` et l'exécutable testés en réel.
 
 ---
 
@@ -224,7 +238,7 @@ paquets → suivi de flux (5-tuple) → 15 features NSL-KDD → XGBoost → (lab
 | ✅ 4 | **6 — Détection élargie** | Fait le 07/12/2026 |
 | ✅ 5 | **7 — Persistance / rapports** | Fait le 08/12/2026 |
 | ✅ 6 | **8 — Performances** | Fait le 08/12/2026 |
-| 🟢 7 | **9 — Packaging** | Diffusion du projet |
+| ✅ 7 | **9 — Packaging** | Fait le 08/12/2026 |
 
 **Dette à enchaîner en parallèle (rapide)** : ~~D2 (installer `xgboost`)~~ ✅,
 ~~D4 (fichiers morts)~~ ✅, ~~D5 (pyc)~~ ✅, D3 (versionner le notebook

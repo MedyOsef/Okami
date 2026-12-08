@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import datetime
 
-import scapy.all as scp
+from scapy.layers.inet import IP, TCP
 
 from .rules import DEFAULT_RULES, RuleSet
 
@@ -35,15 +35,15 @@ class ScanDetector:
         déclenchent jamais d'alerte (ni de cooldown).
         """
         messages: list[tuple] = []
-        if not pkt.haslayer(scp.IP):
+        if not pkt.haslayer(IP):
             return messages
 
-        src_ip = pkt[scp.IP].src
-        dst_ip = pkt[scp.IP].dst
+        src_ip = pkt[IP].src
+        dst_ip = pkt[IP].dst
         r = self.rules
 
-        if pkt.haslayer(scp.TCP):
-            flags = pkt[scp.TCP].flags
+        if pkt.haslayer(TCP):
+            flags = pkt[TCP].flags
             if flags == "S":
                 kind, threshold = "SYN", r.syn_threshold
             elif flags == "F":
