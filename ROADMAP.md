@@ -50,7 +50,7 @@
 |---|---------|--------|--------|
 | ✅ D1 | ~~Webhook Discord en clair~~ → `OKAMI_WEBHOOK_URL` prioritaire, `okami.conf` retiré de git, `okami.conf.example` versionné | Résolu (régénération côté Discord à confirmer) | Faible |
 | ✅ D2 | ~~`xgboost` absent~~ → installé (3.4.1), `okami/model/xgboost_model.pkl` chargé | Résolu | Faible |
-| D3 | Le notebook d'entraînement (`nsl-kdd/traning.ipynb`) est **gitignoré** | Source du modèle non versionnée | Faible |
+| ✅ D3 | ~~Notebook d'entraînement gitignoré~~ → `nsl-kdd/traning.ipynb` versionné (jeu de données ~65 Mo toujours ignoré) | Résolu | Faible |
 | ✅ D4 | ~~Fichiers morts~~ → `main.py`, `logs.py`, `test.py`, `test3.py`, `trash.py` supprimés | Résolu | Faible |
 | ✅ D5 | ~~`__pycache__/*.pyc` versionnés~~ → désindexés + `.gitignore` | Résolu | Faible |
 | ✅ D6 | ~~`PySimpleGUI==5.0.6` (licence commerciale)~~ → migration **FreeSimpleGUI** (LGPL) effectuée | Résolu | Moyen |
@@ -246,5 +246,5 @@ paquets → suivi de flux (5-tuple) → 15 features NSL-KDD → XGBoost → (lab
 | ✅ 7 | **9 — Packaging** | Fait le 08/12/2026 |
 
 **Dette à enchaîner en parallèle (rapide)** : ~~D2 (installer `xgboost`)~~ ✅,
-~~D4 (fichiers morts)~~ ✅, ~~D5 (pyc)~~ ✅, D3 (versionner le notebook
-d'entraînement).
+~~D4 (fichiers morts)~~ ✅, ~~D5 (pyc)~~ ✅, ~~D3 (versionner le notebook
+d'entraînement)~~ ✅ (les jeux de données restent hors git).

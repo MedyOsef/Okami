@@ -1,5 +1,8 @@
 .venv/
-nsl-kdd/
+# Jeux de données NSL-KDD (~65 Mo) : hors git, mais le notebook
+# d'entraînement est versionné (D3 — source du modèle).
+nsl-kdd/*
+!nsl-kdd/traning.ipynb
 .idea/
 *.pcap
 
