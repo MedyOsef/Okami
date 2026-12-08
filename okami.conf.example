@@ -99,14 +99,19 @@ arp_threshold = 10
 port0_threshold = 5
 
 # Rafales : paquets maximum par IP dans flood_window (secondes)
+# udp_flood_rate est volontairement élevé : du QUIC/HTTP3 légitime
+# (vidéo, Google/YouTube) dépasse largement 300 paquets/s.
 flood_window = 1.0
 syn_flood_rate = 100
-udp_flood_rate = 300
+udp_flood_rate = 1000
 icmp_flood_rate = 100
 
 # Désynchronisation TCP : drapeaux impossibles + ACK sans connexion vue
 desync_invalid = true
 desync_ack_threshold = 10
+# Grâce après le démarrage (s) : les connexions établies avant la capture
+# n'ont jamais vu leur SYN — on adopte les flux inconnus pendant ce délai.
+desync_ack_grace = 30.0
 
 # Score d'attaquant : fenêtre de corrélation (s) et taille du top
 score_window = 600.0

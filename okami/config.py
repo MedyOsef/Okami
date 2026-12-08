@@ -156,13 +156,19 @@ rule_port0_threshold = max(1, _as_int(_get("Rules", "port0_threshold"), 5))
 # Rafales : fenêtre courte, nombre maximal de paquets par seconde et par IP
 rule_flood_window = max(0.1, _as_float(_get("Rules", "flood_window"), 1.0))
 rule_syn_flood_rate = max(1, _as_int(_get("Rules", "syn_flood_rate"), 100))
-rule_udp_flood_rate = max(1, _as_int(_get("Rules", "udp_flood_rate"), 300))
+rule_udp_flood_rate = max(1, _as_int(_get("Rules", "udp_flood_rate"), 1_000))
 rule_icmp_flood_rate = max(1, _as_int(_get("Rules", "icmp_flood_rate"), 100))
 
 # Désynchronisation TCP (drapeaux impossibles, ACK hors connexion)
 rule_desync_invalid = _as_bool(_get("Rules", "desync_invalid"), True)
 rule_desync_ack_threshold = max(
     1, _as_int(_get("Rules", "desync_ack_threshold"), 10)
+)
+# Délai de grâce après le démarrage de la capture : les connexions déjà
+# établies n'ont jamais vu leur SYN, on adopte les flux inconnus pendant
+# cette durée au lieu de les compter comme « ACK hors connexion ».
+rule_desync_ack_grace = max(
+    0.0, _as_float(_get("Rules", "desync_ack_grace"), 30.0)
 )
 # Score d'attaquant : corrélation des alertes par IP (fenêtre longue)
 rule_score_window = max(1.0, _as_float(_get("Rules", "score_window"), 600.0))

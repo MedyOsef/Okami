@@ -92,7 +92,8 @@ cp okami.conf.example okami.conf   # Windows : copy okami.conf.example okami.con
 | `[ML]`      | `alert`      | `true` = envoyer les détections IA sur Discord |
 | `[Rules]`   | `window` / `purge_every` | fenêtre glissante (20 s) et purge mémoire |
 | `[Rules]`   | `*_threshold` | seuils par règle (`syn_threshold`, `udp_threshold`, `arp_threshold`, …) |
-| `[Rules]`   | `flood_window` + `*_flood_rate` | taux maximal de paquets/s par rafale |
+| `[Rules]`   | `flood_window` + `*_flood_rate` | taux maximal de paquets/s par rafale (`udp_flood_rate` = 1000, large pour le QUIC) |
+| `[Rules]`   | `desync_ack_grace` | grâce au démarrage (30 s) : pas d'alerte « ACK hors connexion » sur les connexions déjà établies |
 | `[Rules]`   | `score_window` / `score_top` | fenêtre et taille du top des suspects |
 | `[Storage]` | `enabled` / `retention_days` | historique SQLite et durée de rétention |
 | `[Storage]` | `db_path` / `report_hour` | fichier de base ; heure du rapport quotidien |

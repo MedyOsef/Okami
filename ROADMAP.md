@@ -36,6 +36,11 @@
   n'est plus bloquée par le réseau.
 - Filtre BPF et interface réactifs, purge périodique des tables de détection
   (`scan_attempts`, `alerted_ips`).
+- **Correctif faux positifs (08/12/2026)** : suivi des connexions TCP *avant*
+  le filtre `local_srcs` (les SYN sortants étaient invisibles → ACK de retour
+  alertés à tort), délai de grâce `desync_ack_grace` (30 s) au démarrage de
+  la capture, et `udp_flood_rate` relevé à 1000 (le QUIC/HTTP3 légitime
+  dépassait 300 paquets/s).
 - Interface par défaut sécurisée (plus d'`IndexError` sur `ifaces[1]`),
   chemins du logo/icône/PCAP absolus (fonctionne quel que soit le CWD).
 

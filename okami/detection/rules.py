@@ -37,12 +37,15 @@ class RuleSet:
     # Rafales (fenêtre courte, paquets/s par IP)
     flood_window: float = 1.0
     syn_flood_rate: int = 100
-    udp_flood_rate: int = 300
+    udp_flood_rate: int = 1_000
     icmp_flood_rate: int = 100
 
     # Désynchronisation TCP
     desync_invalid: bool = True
     desync_ack_threshold: int = 10
+    # Délai de grâce après le 1er paquet (s) : la capture démarre souvent
+    # au milieu d'une connexion établie — aucun ACK hors connexion avant.
+    desync_ack_grace: float = 30.0
 
     # Score d'attaquant
     score_window: float = 600.0
@@ -68,6 +71,7 @@ class RuleSet:
             icmp_flood_rate=config.rule_icmp_flood_rate,
             desync_invalid=config.rule_desync_invalid,
             desync_ack_threshold=config.rule_desync_ack_threshold,
+            desync_ack_grace=config.rule_desync_ack_grace,
             score_window=config.rule_score_window,
             score_top=config.rule_score_top,
         )
