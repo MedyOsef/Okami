@@ -301,6 +301,13 @@ def main():
           okami._normalize_menu_event("Tableau de bord::dash") == "dash")
     check("menu_event_sans_cle_inchange",
           okami._normalize_menu_event("Exit") == "Exit")
+    # Menu File : Open = rejeu PCAP, Save = sauvegarde, Properties = fenêtre
+    # d'état — ces entrées n'avaient aucun handler (clic mort signalé).
+    check("menu_event_savekey",
+          okami._normalize_menu_event("Save::savekey") == "savekey")
+    check("menu_event_open_properties",
+          okami._normalize_menu_event("Open") == "Open"
+          and okami._normalize_menu_event("Properties") == "Properties")
     check("rejeu_refuse_pendant_capture",
           not okami.sniffer.wanted)   # capture arrêtée à ce stade des tests
     from scapy.utils import wrpcap as _wrpcap

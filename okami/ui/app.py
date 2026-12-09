@@ -239,13 +239,13 @@ else:
 
 sg.theme("DarkGrey15")
 
-# Palette « sombre type VS Code » du restylage (09/12/2026) : fonds
-# profonds, panneaux légèrement relevés, accent bleu, texte atténué.
-UI_BG = "#1e1e1e"        # fond fenêtre / éditeur
-UI_PANEL = "#252526"     # panneaux (cadres)
-UI_PANEL2 = "#2d2d30"    # barre de statut, survol
-UI_BORDER = "#3c3c3c"    # bordures discrètes
-UI_TEXT = "#d4d4d4"      # texte principal
+# Palette « noir profond » (09/12/2026, ajustée après retours) : fond
+# #121212 raccord avec le logo noir, panneaux à peine relevés, accent bleu.
+UI_BG = "#121212"        # fond fenêtre / éditeur (noir du logo)
+UI_PANEL = "#1a1a1a"     # panneaux (cadres)
+UI_PANEL2 = "#232323"    # barre de statut, champs
+UI_BORDER = "#2e2e2e"    # bordures discrètes
+UI_TEXT = "#e6e6e6"      # texte principal
 UI_MUTED = "#9d9d9d"     # texte secondaire
 UI_ACCENT = "#0e639c"    # bleu VS Code (bouton principal)
 UI_ACCENT_D = "#094771"  # sélection
@@ -362,6 +362,7 @@ layout = [
                 ],
             ],
             background_color=UI_PANEL,
+            relief="flat",
             title_color=UI_TEXT,
             font=UI_FONT_B,
             expand_x=True,
@@ -394,6 +395,7 @@ layout = [
                 ]
             ],
             background_color=UI_PANEL,
+            relief="flat",
             title_color=UI_TEXT,
             font=UI_FONT_B,
             expand_x=True,
@@ -417,6 +419,7 @@ layout = [
                 ]
             ],
             background_color=UI_PANEL,
+            relief="flat",
             title_color=UI_DANGER,
             font=UI_FONT_B,
             expand_x=True,
@@ -428,6 +431,7 @@ layout = [
             "Protocoles en direct",
             [[sg.Canvas(key="-CANVAS-", size=(440, 260), expand_x=True)]],
             background_color=UI_PANEL,
+            relief="flat",
             title_color=UI_TEXT,
             font=UI_FONT_B,
             expand_x=True,
@@ -449,6 +453,7 @@ layout = [
                 ]
             ],
             background_color=UI_PANEL,
+            relief="flat",
             title_color=UI_TEXT,
             font=UI_FONT_B,
             expand_x=True,
@@ -470,6 +475,7 @@ layout = [
                 ]
             ],
             background_color=UI_PANEL,
+            relief="flat",
             title_color=UI_AMBER,
             font=UI_FONT_B,
             expand_x=True,
@@ -1058,6 +1064,101 @@ def _start_pcap_replay():
     ).start()
 
 
+def _save_capture_dialog():
+    """Enregistre les paquets en mémoire (format selon l'extension choisie).
+
+    Partagé entre le bouton « Enregistrer la capture… » et le menu
+    File → Save (ils faisaient la même chose... ou rien du tout).
+    """
+    to_save = [pkt for _, _, pkt in packets.snapshot()]
+    if not to_save:
+        sg.popup("Sauvegarde impossible,\naucun paquet disponible", title="OK")
+        return
+    default_path = str(
+        config.pcap_dir
+        / f"Okami-capture_{datetime.now():%d-%m-%Y_%H-%M-%S}.pcapng"
+    )
+    file_path = sg.popup_get_file(
+        "Save as (extension .pcapng ou .pcap)",
+        save_as=True,
+        no_window=True,
+        default_path=default_path,
+        default_extension=".pcapng",
+        file_types=(
+            ("PCAPNG (recommandé)", "*.pcapng"),
+            ("PCAP classique", "*.pcap"),
+        ),
+    )
+    if not file_path:
+        return
+    try:
+        fmt = write_capture(to_save, file_path)
+        add_log(
+            f"Capture sauvegardée ({fmt.upper()}) : "
+            f"{file_path} ({len(to_save)} paquets)"
+        )
+        if len(to_save) < packets.total:
+            add_log(
+                f"Attention : {packets.total - len(to_save)} paquets "
+                "antérieurs à la limite mémoire non inclus."
+            )
+    except Exception as exc:
+        sg.popup_error(f"Échec de la sauvegarde :\n{exc}", title="Ōkami")
+        add_log(f"Échec de sauvegarde : {exc}")
+
+
+def _show_properties():
+    """Menu File → Properties : état courant et chemins, en lecture seule."""
+    ban_mode_label = {
+        "off": "désactivé",
+        "simulate": "simulation (audit, aucun blocage réel)",
+        "active": "ACTIF (blocage réel dans le pare-feu)",
+    }.get(ban_engine.mode, ban_engine.mode)
+    lines = [
+        "Ōkami — propriétés de la session",
+        "",
+        f"Configuration      : {config.CONFIG_FILE}",
+        "Interface          : "
+        + ("toutes les interfaces" if _capture_all else capiface),
+        f"Filtre BPF         : {window['-FILTERED-'].get() or '(aucun)'}",
+        "Capture            : "
+        + ("en cours" if sniffer.wanted else "arrêtée"),
+        f"Paquets            : {packets.total} capturés, "
+        f"{len(packets)} conservés (limite {MAX_PACKETS})",
+        f"Alertes (session)  : {_session_alert_count()}",
+        "",
+        "IA XGBoost         : "
+        + (
+            f"active, seuil {config.ml_threshold:.2f}, inférence tous les "
+            f"{config.ml_check_packets} paquets, "
+            f"{'alertes Discord' if config.ml_alert else 'mode observation'}"
+            if ml.enabled
+            else f"indisponible ({ml.unavailable_reason or 'désactivée'})"
+        ),
+        f"Bannissement [Ban] : {ban_mode_label}",
+        "Liste blanche      : "
+        + (", ".join(config.ban_whitelist) or "(vide)"),
+        "",
+        f"Journal            : {config.log_dir}",
+        f"Dossier PCAP       : {config.pcap_dir}",
+        "Base d'alertes     : "
+        + (f"{store.db_path} (rétention "
+           f"{config.storage_retention_days} j)" if store is not None
+           else "désactivée"),
+        "Rapport quotidien  : "
+        + (f"{config.report_hour} h" if config.report_hour >= 0
+           else "désactivé"),
+        "Rotation PCAP      : "
+        + (f"active ({config.pcap_rotate_max_mb} Mo/fichier)"
+           if config.pcap_rotate_enabled else "désactivée"),
+        "Webhook            : "
+        + ("configuré" if config.webhook_url else "non configuré")
+        + f" (via {config.webhook_source})",
+        f"Administrateur     : {config.admin_name or '-'}",
+    ]
+    sg.popup_scrolled("\n".join(lines), title="Propriétés", size=(84, 26))
+
+
 def _report_text(day):
     """Rapport quotidien à partir de la base (ou des données de session)."""
     if store is not None:
@@ -1320,42 +1421,7 @@ def main():
             stop_capture()
 
         elif event == "-savepcap-":
-            to_save = [pkt for _, _, pkt in packets.snapshot()]
-            if not to_save:
-                sg.popup("Sauvegarde impossible,\naucun paquet disponible", title="OK")
-            else:
-                default_path = str(
-                    config.pcap_dir
-                    / f"Okami-capture_{datetime.now():%d-%m-%Y_%H-%M-%S}.pcapng"
-                )
-                file_path = sg.popup_get_file(
-                    "Save as (extension .pcapng ou .pcap)",
-                    save_as=True,
-                    no_window=True,
-                    default_path=default_path,
-                    default_extension=".pcapng",
-                    file_types=(
-                        ("PCAPNG (recommandé)", "*.pcapng"),
-                        ("PCAP classique", "*.pcap"),
-                    ),
-                )
-                if file_path:
-                    try:
-                        fmt = write_capture(to_save, file_path)
-                        add_log(
-                            f"Capture sauvegardée ({fmt.upper()}) : "
-                            f"{file_path} ({len(to_save)} paquets)"
-                        )
-                        if len(to_save) < packets.total:
-                            add_log(
-                                f"Attention : {packets.total - len(to_save)} paquets "
-                                "antérieurs à la limite mémoire non inclus."
-                            )
-                    except Exception as exc:
-                        sg.popup_error(
-                            f"Échec de la sauvegarde :\n{exc}", title="Ōkami"
-                        )
-                        add_log(f"Échec de sauvegarde : {exc}")
+            _save_capture_dialog()
 
         elif event == "-pktsall-" and values["-pktsall-"]:
             # La Table renvoie des INDEX de lignes (widget virtuel) :
@@ -1374,6 +1440,15 @@ def main():
 
         elif event == "topatk":
             _show_top_attackers()
+
+        elif event == "Open":
+            _start_pcap_replay()
+
+        elif event == "savekey":
+            _save_capture_dialog()
+
+        elif event == "Properties":
+            _show_properties()
 
         elif event == "replay_pcap":
             _start_pcap_replay()
