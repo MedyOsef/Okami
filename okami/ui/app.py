@@ -13,6 +13,7 @@ boucle d'événements principale les applique via ``pump_ui()`` /
 import platform
 import queue
 import socket
+import threading
 import time
 from collections import deque
 from datetime import date, datetime
@@ -27,12 +28,12 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from PIL import Image
 from scapy.arch import get_if_list
 from scapy.layers.inet import ICMP, TCP, UDP
-from scapy.utils import wrpcap
+from scapy.utils import PcapReader, wrpcap
 
 from .. import config, ml
 from ..alerting import channels as notify
 from ..alerting import discord as alerts
-from ..core import BanEngine, Metrics, PacketStore, PcapRotator, Sniffer
+from ..core import BanEngine, Metrics, PacketStore, PcapRotator, Sniffer, replay_packets
 from ..detection import (
     AttackerScore,
     DesyncDetector,
@@ -237,6 +238,8 @@ menu_def = [
         [
             "&Tableau de bord::dash",
             "&Top des sources suspectes::topatk",
+            "---",
+            "Re&jouer un PCAP...::replay_pcap",
             "---",
             "&Exporter les alertes (CSV)::exp_csv",
             "&Exporter les alertes (JSON)::exp_json",
@@ -891,6 +894,65 @@ def _export_alerts(fmt):
         add_log(f"Échec de l'export : {exc}")
 
 
+def _replay_worker(path, local_snapshot):
+    """Thread du rejeu PCAP : rejoue hors interface, publie via ui_queue.
+
+    Les alertes sont aussi auditées dans l'historique SQLite, comme celles
+    de la capture en direct. Le thread de capture ne doit pas tourner en
+    parallèle : l'état IA (flux) est partagé et non réentrant.
+    """
+    try:
+        with PcapReader(path) as reader:
+            report = replay_packets(
+                reader, rules=RULES, local_srcs=local_snapshot,
+                use_ml=ml.enabled,
+            )
+    except Exception as exc:
+        ui_queue.put(
+            ("log", f"Rejeu PCAP impossible ({path}) : {exc}")
+        )
+        return
+    for alert in report.alerts:
+        kind = "ml" if alert.kind == "ml" else "alert"
+        ui_queue.put((kind, alert.message))
+        _record_alert(alert.kind, alert.src_ip, alert.dst_ip, alert.message)
+    top = (
+        f" — top suspect : {report.top_sources[0][0]}"
+        f" (score {report.top_sources[0][1]})"
+        if report.top_sources else ""
+    )
+    add_log(
+        f"Rejeu PCAP terminé : {path} — {report.packets} paquets, "
+        f"{len(report.alerts)} alerte(s){top}."
+    )
+
+
+def _start_pcap_replay():
+    """Menu Outils → Rejouer un PCAP : dialogue, garde-fous, thread dédié."""
+    if sniffer.wanted:
+        sg.popup(
+            "Arrêtez la capture en cours avant de rejouer un PCAP :\n"
+            "l'IA suit les flux dans un état partagé qui ne peut pas être "
+            "alimenté par deux sources à la fois.",
+            title="Rejouer un PCAP",
+        )
+        return
+    file_path = sg.popup_get_file(
+        "Rejouer un fichier PCAP",
+        no_window=True,
+        file_types=(("Fichiers PCAP", "*.pcap *.pcapng"),),
+        default_extension=".pcap",
+    )
+    if not file_path:
+        return
+    add_log(f"Rejeu PCAP démarré : {file_path}…")
+    threading.Thread(
+        target=_replay_worker,
+        args=(file_path, frozenset(local_sources)),
+        daemon=True,
+    ).start()
+
+
 def _report_text(day):
     """Rapport quotidien à partir de la base (ou des données de session)."""
     if store is not None:
@@ -1186,6 +1248,9 @@ def main():
 
         elif event == "topatk":
             _show_top_attackers()
+
+        elif event == "replay_pcap":
+            _start_pcap_replay()
 
         elif event == "dash":
             _show_dashboard()

@@ -65,7 +65,9 @@
   script `replay_pcap.py` — rejoue un `.pcap` dans les détecteurs avec
   les horodatages d'origine (fenêtres temporelles justes), option IA
   via `ml.infer(now=...)` pour les captures historiques ; rapports
-  texte ou JSON, exclusion d'IP locales (`--local-ip`).
+  texte ou JSON, exclusion d'IP locales (`--local-ip`) et entrée de
+  menu GUI **Outils → Rejouer un PCAP...** (thread dédié, refus si une
+  capture est en cours — état IA partagé).
 - Interface par défaut sécurisée (plus d'`IndexError` sur `ifaces[1]`),
   chemins du logo/icône/PCAP absolus (fonctionne quel que soit le CWD).
 

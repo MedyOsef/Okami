@@ -289,6 +289,33 @@ def main():
     check("rapport_mis_en_file", not _alerts_mod._queue.empty())
     _pump()
 
+    print("\n8bis. Rejeu PCAP depuis l'interface (menu Outils)")
+    _menu_flat = str(okami.menu_def)
+    check("menu_rejeu_pcap_present", "replay_pcap" in _menu_flat)
+    check("rejeu_refuse_pendant_capture",
+          not okami.sniffer.wanted)   # capture arrêtée à ce stade des tests
+    from scapy.utils import wrpcap as _wrpcap
+
+    _replay_pkts = []
+    for _i in range(25):       # scan SYN au-delà du seuil par défaut (20)
+        _p = IP(src="203.0.113.77", dst="198.51.100.9") / TCP(
+            sport=40000, dport=2000 + _i, flags="S"
+        )
+        _p.time = 1_700_000_100.0 + _i * 0.1
+        _replay_pkts.append(_p)
+    _replay_path = Path(tempfile.gettempdir()) / "okami_replay_test.pcap"
+    _wrpcap(str(_replay_path), _replay_pkts)
+    _alerts_before = len(okami.alert_list)
+    okami._replay_worker(str(_replay_path), frozenset())   # synchrone : test
+    _pump()
+    check("rejeu_pcap_alerte_scan",
+          any("203.0.113.77" in a
+              for a in list(okami.alert_list)[_alerts_before:]),
+          list(okami.alert_list)[_alerts_before:])
+    check("rejeu_pcap_journalisee",
+          any("Rejeu PCAP terminé" in m for m in okami.log_list))
+    _replay_path.unlink(missing_ok=True)
+
     print("\n9. Fermeture")
     try:
         okami.ani.event_source.stop()

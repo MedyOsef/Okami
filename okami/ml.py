@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import logging
 import time
+import warnings
 from collections import deque
 
 import joblib
@@ -46,9 +47,40 @@ _scaler = None
 available = False
 unavailable_reason = ""
 
+
+def _load_pickle(path):
+    """Charge un pickle du modèle en filtrant les warnings de version connus.
+
+    Les artefacts ont été sérialisés avec d'anciennes versions (xgboost du
+    notebook, sklearn 1.4.2) : leur désérialisation émet un ``UserWarning``
+    xgboost et un ``InconsistentVersionWarning`` sklearn à chaque lancement.
+    Le modèle fonctionne (métriques vérifiées sur KDDTest+), ce sont de
+    simples avis de compatibilité — on les filtre, mais uniquement eux :
+    une incompatibilité réelle lèverait une exception au chargement et
+    ``available`` resterait False avec la raison affichée dans l'interface.
+    """
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore", message=".*serialized model.*", category=UserWarning,
+        )
+        warnings.filterwarnings(
+            "ignore", message=".*older version of XGBoost.*",
+            category=UserWarning,
+        )
+        try:
+            from sklearn.exceptions import InconsistentVersionWarning
+        except Exception:  # sklearn sans cette catégorie : rien à filtrer
+            pass
+        else:
+            warnings.filterwarnings(
+                "ignore", category=InconsistentVersionWarning,
+            )
+        return joblib.load(path)
+
+
 try:
-    _model = joblib.load(MODEL_FILE)
-    _label_encoder = joblib.load(LABEL_FILE)
+    _model = _load_pickle(MODEL_FILE)
+    _label_encoder = _load_pickle(LABEL_FILE)
     available = True
 except Exception as exc:  # xgboost absent, fichier manquant, pickle corrompu
     unavailable_reason = str(exc)
@@ -57,7 +89,7 @@ except Exception as exc:  # xgboost absent, fichier manquant, pickle corrompu
 # features ne correspondent plus aux points de découpe du modèle.
 if available:
     try:
-        _scaler = joblib.load(SCALER_FILE)
+        _scaler = _load_pickle(SCALER_FILE)
     except Exception:
         _scaler = None
         unavailable_reason = (

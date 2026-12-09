@@ -28,7 +28,8 @@ l'interface et, si vous le souhaitez, sur Discord.
   **Simulation par défaut** : les blocages sont audités sans jamais
   modifier le pare-feu ; le blocage réel (`active`, netsh/iptables)
   ne s'active que si vous le demandez explicitement.
-- **Rejeu PCAP hors ligne** (`replay_pcap.py`) : rejoue un fichier
+- **Rejeu PCAP hors ligne** (`replay_pcap.py`, ou menu
+  **Outils → Rejouer un PCAP...** dans l'app) : rejoue un fichier
   `.pcap` dans tous les détecteurs avec ses horodatages d'origine
   (règles, score, IA en option `--ml`), sans capture réseau — analyse
   a posteriori, tests sur trafic réel et démos. `--local-ip` exclut
