@@ -70,6 +70,10 @@
   capture est en cours — état IA partagé). Bug d'événement menu corrigé :
   FreeSimpleGUI renvoie `"Texte::clé"`, normalisé avant dispatch (les
   autres menus `::clé` étaient touchés aussi).
+- **Export PCAPNG (09/12/2026)** : « Save Capture » écrit au format
+  déduit de l'extension du fichier choisi (`.pcapng` par défaut,
+  recommandé ; `.pcap` classique sinon) via `write_capture()` —
+  aller-retour export→rejeu vérifié.
 - Interface par défaut sécurisée (plus d'`IndexError` sur `ifaces[1]`),
   chemins du logo/icône/PCAP absolus (fonctionne quel que soit le CWD).
 

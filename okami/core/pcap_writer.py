@@ -10,7 +10,8 @@ La thread de capture ne fait qu'**empiler** (``write``, non bloquant : la
 file est bornée et les paquets au-delà sont écartés) ; seule la thread
 dédiée écrit sur disque et tourne les fichiers.
 
-**Logique pure** : ``should_rotate`` et le nommage des fichiers sont
+**Logique pure** : ``should_rotate``, le nommage des fichiers et
+l'export ponctuel (``write_capture``, pcap/pcapng selon l'extension) sont
 testables sans disque (pytest).
 """
 from __future__ import annotations
@@ -21,7 +22,7 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
-from scapy.utils import PcapWriter
+from scapy.utils import PcapWriter, wrpcap, wrpcapng
 
 DEFAULT_MAX_BYTES = 100 * 1024 * 1024   # 100 Mo par fichier
 DEFAULT_QUEUE_SIZE = 2_000              # paquets en attente d'écriture
@@ -47,6 +48,26 @@ def next_path(directory: Path, prefix: str, index: int,
         if not path.exists():
             return path
         index += 1
+
+
+def pcap_format_for_path(path: Path | str) -> str:
+    """Format déduit de l'extension : ``pcapng`` ou ``pcap`` (défaut)."""
+    return "pcapng" if Path(path).suffix.lower() == ".pcapng" else "pcap"
+
+
+def write_capture(packets, path: Path | str) -> str:
+    """Écrit ``packets`` dans ``path`` au format déduit de l'extension.
+
+    ``.pcapng`` → pcapng (timestamps haute résolution, métadonnées
+    d'interface : le format recommandé) ; sinon pcap classique.
+    Retourne le format utilisé (``"pcapng"`` ou ``"pcap"``).
+    """
+    fmt = pcap_format_for_path(path)
+    if fmt == "pcapng":
+        wrpcapng(str(path), list(packets))
+    else:
+        wrpcap(str(path), list(packets))
+    return fmt
 
 
 class PcapRotator:

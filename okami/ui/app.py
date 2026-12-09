@@ -28,12 +28,20 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from PIL import Image
 from scapy.arch import get_if_list
 from scapy.layers.inet import ICMP, TCP, UDP
-from scapy.utils import PcapReader, wrpcap
+from scapy.utils import PcapReader
 
 from .. import config, ml
 from ..alerting import channels as notify
 from ..alerting import discord as alerts
-from ..core import BanEngine, Metrics, PacketStore, PcapRotator, Sniffer, replay_packets
+from ..core import (
+    BanEngine,
+    Metrics,
+    PacketStore,
+    PcapRotator,
+    Sniffer,
+    replay_packets,
+    write_capture,
+)
 from ..detection import (
     AttackerScore,
     DesyncDetector,
@@ -1219,20 +1227,25 @@ def main():
             else:
                 default_path = str(
                     config.pcap_dir
-                    / f"Okami-capture_{datetime.now():%d-%m-%Y_%H-%M-%S}.pcap"
+                    / f"Okami-capture_{datetime.now():%d-%m-%Y_%H-%M-%S}.pcapng"
                 )
                 file_path = sg.popup_get_file(
-                    "Save as",
+                    "Save as (extension .pcapng ou .pcap)",
                     save_as=True,
                     no_window=True,
                     default_path=default_path,
-                    default_extension=".pcap",
+                    default_extension=".pcapng",
+                    file_types=(
+                        ("PCAPNG (recommandé)", "*.pcapng"),
+                        ("PCAP classique", "*.pcap"),
+                    ),
                 )
                 if file_path:
                     try:
-                        wrpcap(file_path, to_save)
+                        fmt = write_capture(to_save, file_path)
                         add_log(
-                            f"Capture sauvegardée : {file_path} ({len(to_save)} paquets)"
+                            f"Capture sauvegardée ({fmt.upper()}) : "
+                            f"{file_path} ({len(to_save)} paquets)"
                         )
                         if len(to_save) < packets.total:
                             add_log(

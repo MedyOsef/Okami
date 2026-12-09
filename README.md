@@ -11,7 +11,9 @@ l'interface et, si vous le souhaitez, sur Discord.
 
 ## Fonctionnalités
 
-- **Capture temps réel** : sélection d'interface, filtre BPF, export `.pcap`,
+- **Capture temps réel** : sélection d'interface, filtre BPF, export
+  **`.pcapng`** (recommandé) ou **`.pcap`** selon l'extension choisie
+  dans le dialogue « Save Capture »,
   mémoire bornée (20 000 paquets) — stable sur les captures longues.
 - **Détection par règles** : scans SYN / FIN / NULL / XMAS, **scan UDP**,
   **balayage ICMP**, **découverte ARP** (arping), probes **port 0**,

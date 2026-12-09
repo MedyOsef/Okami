@@ -9,7 +9,13 @@ import time
 from scapy.all import IP, TCP
 from scapy.utils import rdpcap
 
-from okami.core.pcap_writer import PcapRotator, next_path, should_rotate
+from okami.core.pcap_writer import (
+    PcapRotator,
+    next_path,
+    pcap_format_for_path,
+    should_rotate,
+    write_capture,
+)
 
 MAX_BYTES = 2_000          # 2 Ko : la rotation est atteinte en ~30 paquets
 PACKET_SIZE_SLACK = 200    # marge d'une seule trame au-delà du seuil
@@ -101,3 +107,42 @@ def test_write_after_stop_does_not_reopen(tmp_path):
     time.sleep(0.3)
     assert len(list(tmp_path.glob("*.pcap"))) == files_before
     rotator.stop()
+
+
+# ------------------------------------------------------------ export pcapng
+def test_pcap_format_for_path():
+    assert pcap_format_for_path("capture.pcapng") == "pcapng"
+    assert pcap_format_for_path("CAPTURE.PCAPNG") == "pcapng"
+    assert pcap_format_for_path("capture.pcap") == "pcap"
+    assert pcap_format_for_path("capture") == "pcap"
+    assert pcap_format_for_path("capture.txt") == "pcap"
+
+
+def _timed_packets():
+    packets = []
+    for i in range(3):
+        pkt = _pkt(i)
+        pkt.time = 1_700_000_000.25 + i * 0.5
+        packets.append(pkt)
+    return packets
+
+
+def test_write_capture_pcapng_round_trip(tmp_path):
+    """pcapng : relu par rdpcap/PcapReader, horodatages conservés."""
+    path = tmp_path / "capture.pcapng"
+    assert write_capture(_timed_packets(), path) == "pcapng"
+    assert path.exists() and path.stat().st_size > 0
+    # Le fichier commence par le magic pcapng (0x0A0D0D0A en little-endian).
+    assert path.read_bytes()[:4] == b"\n\r\r\n"
+    got = rdpcap(str(path))
+    assert len(got) == 3
+    assert abs(float(got[0].time) - 1_700_000_000.25) < 0.01
+
+
+def test_write_capture_pcap_round_trip(tmp_path):
+    path = tmp_path / "capture.pcap"
+    assert write_capture(_timed_packets(), path) == "pcap"
+    assert path.read_bytes()[:4] != b"\n\r\r\n"     # pas le magic pcapng
+    got = rdpcap(str(path))
+    assert len(got) == 3
+    assert abs(float(got[2].time) - 1_700_000_001.25) < 0.01
