@@ -162,7 +162,8 @@ paquets → suivi de flux (5-tuple) → 15 features NSL-KDD → XGBoost → (lab
   `okami/ml.py` charge les pickles lui-même).
 - ✅ README réécrit : installation (Npcap, venv, config), capture d'écran
   (`docs/screenshot.png`), architecture, tests, CI, avertissement IA.
-- ⬜ Reste : GIF de démonstration (nécessite un enregistrement d'écran).
+- ✅ GIF de démonstration : enregistré par l'utilisateur et intégré au
+  README (`docs/demo.gif`, 35 s, capture en temps réel).
 
 ---
 
@@ -279,7 +280,7 @@ paquets → suivi de flux (5-tuple) → 15 features NSL-KDD → XGBoost → (lab
 de données restent hors git), ~~D9 (métier vs GUI)~~ ✅, ~~D10 (tests, CI,
 README)~~ ✅. **Aucune dette restante.**
 
-**Ouvert** : GIF de démonstration (enregistrement d'écran à fournir par
-l'utilisateur, puis conversion/intégration). Le reste du lot 3
-(évaluation KDDTest+, courbe PR, `training/train.py`) et le mode
-bannissement actif encadré (lot 6) sont terminés.
+**Ouvert** : rien — GIF de démonstration intégré (`docs/demo.gif`,
+enregistré par l'utilisateur). Le reste du lot 3 (évaluation KDDTest+,
+courbe PR, `training/train.py`) et le mode bannissement actif encadré
+(lot 6) sont terminés.

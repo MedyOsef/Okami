@@ -7,7 +7,7 @@ ports classiques (SYN, FIN, NULL, XMAS) **et** les menaces classées par un
 modèle **XGBoost** entraîné sur NSL-KDD, puis signale les alertes dans
 l'interface et, si vous le souhaitez, sur Discord.
 
-![Interface d'Ōkami](docs/screenshot.png)
+![Démonstration d'Ōkami : démarrage de la capture et trafic en temps réel](docs/demo.gif)
 
 ## Fonctionnalités
 
