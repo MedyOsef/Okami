@@ -239,6 +239,26 @@ pcap_rotate_dir = _ensure_dir(
     _as_path(_get("Pcap", "dir"), pcap_dir), pcap_dir, BASE_DIR
 )
 
+# --- Bannissement des sources suspectes (section [Ban]) ---------------------
+# off      : rien ; simulate : décisions auditées, pare-feu intact (défaut) ;
+# active   : netsh/iptables réellement exécutés (administrateur requis).
+ban_mode = _get("Ban", "mode", "simulate").strip().lower()
+if ban_mode not in ("off", "simulate", "active"):
+    ban_mode = "simulate"       # faute de frappe -> jamais de blocage réel
+# Déclencheur combiné : score d'alertes + corroboration IA, ou rafale massive.
+ban_score_threshold = max(1, _as_int(_get("Ban", "score_threshold"), 5))
+ban_burst_threshold = max(
+    ban_score_threshold, _as_int(_get("Ban", "burst_threshold"), 15)
+)
+ban_ia_proba = min(1.0, max(0.0, _as_float(_get("Ban", "ia_proba"), 0.95)))
+ban_duration = max(1.0, _as_float(_get("Ban", "duration"), 3_600.0))
+# Liste blanche : IP ou CIDR séparés par des virgules, jamais bannies.
+ban_whitelist = [
+    entry.strip()
+    for entry in _get("Ban", "whitelist").split(",")
+    if entry.strip()
+]
+
 _logger: logging.Logger | None = None
 
 

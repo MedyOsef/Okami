@@ -184,8 +184,13 @@ paquets → suivi de flux (5-tuple) → 15 features NSL-KDD → XGBoost → (lab
   suspectes** + top affiché dans la barre d'état.
 - ✅ Tests : 72 tests pytest (scans, recon, floods, desync, score, config,
   ML) — `ruff` et `mypy` nuls, intégration 51/51.
-- ⬜ *(Optionnel, à encadrer)* mode actif : bannissement automatique de l'IP
-  via `netsh advfirewall` / `iptables`, avec liste blanche et mode « simulation ».
+- ✅ **Mode actif encadré (09/12/2026)** : bannissement automatique de l'IP
+  via `netsh advfirewall` / `iptables` — `okami/core/ban.py`, section
+  `[Ban]`. **Simulation par défaut** (`mode = simulate` : décisions
+  auditées dans le journal et SQLite, pare-feu intact), déclencheur
+  combiné score d'alertes + corroboration IA (ou rafale massive), liste
+  blanche IP/CIDR configurable, durée limitée avec déblocage automatique.
+  Le mode `active` n'est jamais l'implicite (faute de frappe → simulation).
 
 ---
 
@@ -274,7 +279,7 @@ paquets → suivi de flux (5-tuple) → 15 features NSL-KDD → XGBoost → (lab
 de données restent hors git), ~~D9 (métier vs GUI)~~ ✅, ~~D10 (tests, CI,
 README)~~ ✅. **Aucune dette restante.**
 
-**Ouvert (non décidé)** : GIF de démonstration (nécessite un enregistrement
-d'écran — mis de côté pour l'instant), mode bannissement actif (lot 6, à
-cadrer). Le reste du lot 3 (évaluation KDDTest+, courbe PR,
-`training/train.py`) est terminé.
+**Ouvert** : GIF de démonstration (enregistrement d'écran à fournir par
+l'utilisateur, puis conversion/intégration). Le reste du lot 3
+(évaluation KDDTest+, courbe PR, `training/train.py`) et le mode
+bannissement actif encadré (lot 6) sont terminés.

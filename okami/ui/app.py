@@ -32,7 +32,7 @@ from scapy.utils import wrpcap
 from .. import config, ml
 from ..alerting import channels as notify
 from ..alerting import discord as alerts
-from ..core import Metrics, PacketStore, PcapRotator, Sniffer
+from ..core import BanEngine, Metrics, PacketStore, PcapRotator, Sniffer
 from ..detection import (
     AttackerScore,
     DesyncDetector,
@@ -94,6 +94,24 @@ RULE_DETECTORS = (detector, recon, floods, desync)
 
 # Score d'attaquant : corrèle toutes les alertes par IP (fenêtre longue).
 attacker_score = AttackerScore(RULES)
+
+# Bannissement des sources suspectes ([Ban]) : simulation par défaut —
+# les décisions sont auditées, le pare-feu n'est touché qu'en mode "active".
+ban_engine = BanEngine(
+    mode=config.ban_mode,
+    score_threshold=config.ban_score_threshold,
+    burst_threshold=config.ban_burst_threshold,
+    ia_proba=config.ban_ia_proba,
+    duration=config.ban_duration,
+    window=RULES.score_window,
+    whitelist=config.ban_whitelist,
+)
+if len(ban_engine.whitelist) != len(config.ban_whitelist):
+    logger.warning(
+        "Liste blanche [Ban] : entrées invalides ignorées (%d retenue(s) "
+        "sur %d). IP ou CIDR attendu, séparés par des virgules.",
+        len(ban_engine.whitelist), len(config.ban_whitelist),
+    )
 
 # Historique des alertes (SQLite, section [Storage]) : écrit par la thread
 # de capture, lu par l'interface (exports, tableau de bord, rapport).
@@ -460,6 +478,48 @@ def _emit_alert(message, src_ip, dst_ip, kind="scan"):
     notify.notify(notify.format_alert(kind, src_ip, dst_ip))
 
 
+def _apply_ban_decision(decision):
+    """Audite une décision de bannissement : journal, interface, SQLite.
+
+    Thread de capture : tout passe par ``ui_queue``/``add_log`` (jamais
+    Tk directement) ; l'enregistrement SQLite est tolérant aux pannes.
+    """
+    ia = (
+        f", IA {decision.ia_proba:.0%}" if decision.ia_proba is not None else ""
+    )
+    if decision.reason == "expired":
+        label = "[BAN SIMULÉ] fin" if decision.mode == "simulate" else "[BAN] fin"
+        message = (
+            f"{label} : blocage de {decision.ip} expiré"
+            f" (durée écoulée, débloquée)"
+        )
+        kind = "ban_simulated" if decision.mode == "simulate" else "ban"
+    elif decision.mode == "simulate":
+        message = (
+            f"[BAN SIMULÉ] {decision.ip} serait bloquée ({decision.reason})"
+            f" — {decision.rule_alerts} alertes{ia}"
+            f" (simulation : pare-feu intact)"
+        )
+        kind = "ban_simulated"
+    elif decision.executed:
+        message = (
+            f"[BAN] {decision.ip} bloquée ({decision.reason})"
+            f" — {decision.rule_alerts} alertes{ia}"
+        )
+        kind = "ban"
+    else:
+        message = (
+            f"[BAN] échec du blocage de {decision.ip} ({decision.reason})"
+            f" — {decision.error or 'commande introuvable'}"
+        )
+        kind = "ban"
+    logger.warning(message)
+    add_log(message)
+    _record_alert(kind, decision.ip, "", message)
+    if decision.reason != "expired":
+        ui_queue.put(("alert", message))
+
+
 def _purge_ml_alerts(now):
     """Oublie les alertes IA et le score trop vieux (mémoire bornée)."""
     global _purge_counter, _last_store_purge
@@ -470,6 +530,9 @@ def _purge_ml_alerts(now):
     for key in [k for k, ts in _ml_alerted.items() if now - ts > TIME_WINDOW]:
         del _ml_alerted[key]
     attacker_score.purge(now)
+    # Bannissements échus (déblocage réel en mode "active", audit sinon).
+    for decision in ban_engine.collect_expired(now):
+        _apply_ban_decision(decision)
     # Historique SQLite : purge horaire (pas à chaque alerte, trop coûteux).
     if store is not None and now - _last_store_purge > 3_600:
         _last_store_purge = now
@@ -526,6 +589,9 @@ def pkt_process(pkt):
         ):
             attacker_score.credit(src_ip, now)
             _emit_alert(message, src_ip, dst_ip)
+            decision = ban_engine.record_rule_alert(src_ip, now)
+            if decision is not None:
+                _apply_ban_decision(decision)
 
     # Intelligence artificielle : suivi du flux puis inférence périodique
     # (une fois tous les ml_check_packets paquets, jamais par paquet).
@@ -557,6 +623,12 @@ def _handle_ml_detection(detection):
         return  # flux déjà signalé récemment
     _ml_alerted[key] = now
     _ml_alert_count += 1
+
+    # Corroboration IA pour le bannissement (moteur [Ban]) : la proba de
+    # cette détection peut compléter le score d'alertes de règles.
+    decision = ban_engine.record_ml_detection(src_ip, detection["proba"], now)
+    if decision is not None:
+        _apply_ban_decision(decision)
 
     message = (
         f"[IA] {detection['label']} ({detection['proba']:.0%}) — "
@@ -622,6 +694,7 @@ def start_capture(iface, bpf_filter):
     for rule_detector in RULE_DETECTORS:
         rule_detector.reset()
     attacker_score.reset()
+    ban_engine.reset()
     _ml_alerted.clear()
     _ml_alert_count = 0
     _pkt_limit_warned = False
@@ -647,6 +720,16 @@ def start_capture(iface, bpf_filter):
         + (f" — {len(sniffer.ifaces)} interfaces simultanées"
            if len(sniffer.ifaces) > 1 else "")
     )
+    if ban_engine.mode == "simulate":
+        add_log(
+            "Bannissement : mode simulation — les blocages sont audités, "
+            "le pare-feu n'est jamais modifié."
+        )
+    elif ban_engine.mode == "active":
+        logger.warning(
+            "Bannissement ACTIF : les sources suspectes seront réellement "
+            "bloquées dans le pare-feu (administrateur requis)."
+        )
 
 
 def stop_capture():

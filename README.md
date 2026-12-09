@@ -22,6 +22,12 @@ l'interface et, si vous le souhaitez, sur Discord.
   (section `[Rules]` de `okami.conf`).
 - **Score d'attaquant** : les alertes sont corrélées par IP sur une
   fenêtre longue (10 min) → menu **Outils → Top des sources suspectes**.
+- **Bannissement** (`[Ban]`) : moteur de décision combinant score
+  d'alertes + corroboration IA (ou rafale massive), liste blanche
+  configurable (IP/CIDR) et audit complet (journal + historique).
+  **Simulation par défaut** : les blocages sont audités sans jamais
+  modifier le pare-feu ; le blocage réel (`active`, netsh/iptables)
+  ne s'active que si vous le demandez explicitement.
 - **Persistance** : historique SQLite des alertes (`[Storage]`, rétention
   configurable), **exports CSV/JSON**, **tableau de bord** (débit, uptime,
   protocoles, top des sources) et **rapport quotidien** envoyé sur Discord
@@ -100,6 +106,9 @@ cp okami.conf.example okami.conf   # Windows : copy okami.conf.example okami.con
 | `[Notify]`  | `telegram_*`, `slack_webhook` | canaux Telegram et Slack |
 | `[Notify]`  | `smtp_*`, `email_*` | envoi d'alertes par e-mail |
 | `[Pcap]`    | `enabled` / `max_mb` / `dir` | rotation des captures sur disque |
+| `[Ban]`     | `mode`                     | `off` / `simulate` (défaut, audité sans blocage) / `active` (pare-feu réel) |
+| `[Ban]`     | `score_threshold` / `burst_threshold` / `ia_proba` | déclencheur combiné score + IA, ou rafale massive |
+| `[Ban]`     | `whitelist` / `duration`   | IP/CIDR jamais bannies ; durée d'un blocage (s, déblocage auto) |
 | `[Performance]` | `sample` / `sample_threshold_pps` | échantillonnage au-delà du débit |
 | `[Performance]` | `watchdog_interval` | fréquence du contrôle des threads |
 
@@ -163,7 +172,8 @@ okami/
 │   ├── packets.py       stockage de paquets borné et thread-safe
 │   ├── capture.py       threads de capture (multi-interfaces + watchdog)
 │   ├── metrics.py       temps de traitement, débit, échantillonnage
-│   └── pcap_writer.py   rotation des PCAP (fichiers tournants de 100 Mo)
+│   ├── pcap_writer.py   rotation des PCAP (fichiers tournants de 100 Mo)
+│   └── ban.py           bannissement : décision combinée, simulation, pare-feu
 ├── detection/
 │   ├── rules.py          RuleSet : seuils lus dans okami.conf [Rules]
 │   ├── scans.py          scans SYN / FIN / NULL / XMAS

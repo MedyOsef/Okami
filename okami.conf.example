@@ -70,6 +70,24 @@ max_mb = 100
 # Paquets en attente d'écriture (au-delà : écartés, la capture reste libre)
 queue_size = 2000
 
+[Ban]
+# Bannissement des IP suspectes — mode simulation par défaut : les décisions
+# sont journalisées/auditées, mais le pare-feu n'est jamais modifié.
+#   off      = désactivé
+#   simulate = décisions auditées, aucun blocage réel (recommandé pour valider)
+#   active   = netsh (Windows) / iptables (Linux) exécutés — admin requis
+mode = simulate
+# Déclencheur : score_threshold alertes de règles dans score_window secondes
+# ET probabilité IA >= ia_proba — ou burst_threshold alertes (attaque massive).
+score_threshold = 5
+burst_threshold = 15
+ia_proba = 0.95
+# Durée d'un blocage, en secondes (déblocage automatique ensuite)
+duration = 3600
+# Liste blanche : IP ou CIDR séparés par des virgules, jamais bannies
+# (ex. passerelle, DNS, plages privées si vous le souhaitez).
+whitelist =
+
 [Performance]
 # Échantillonnage automatique : au-delà de sample_threshold_pps, un paquet
 # sur N est écarté de la détection et de l'affichage (tout reste compté).
