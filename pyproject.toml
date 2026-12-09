@@ -91,10 +91,14 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # Les imports différés (config avant l'UI) sont volontaires.
 "test_okami.py" = ["E402"]
+# training/train.py insère la racine du projet sur sys.path avant ses
+# imports pour fonctionner en « python training/train.py » comme en
+# « python -m training.train ».
+"training/*.py" = ["E402"]
 
 [tool.mypy]
 python_version = "3.12"
-files = ["okami"]
+files = ["okami", "training"]
 ignore_missing_imports = true     # scapy / FreeSimpleGUI sans stubs
 warn_unused_configs = true
 show_error_codes = true

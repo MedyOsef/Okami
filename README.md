@@ -183,6 +183,9 @@ tests/                   tests pytest (aucune fenêtre ouverte)
 build_exe.py             construction de l'exécutable PyInstaller
 fit_scaler.py            régénère model/standard_scaler.pkl (depuis KDDTrain+)
 evaluate_kddtest.py      évaluation du modèle sur KDDTest+
+training/                réentraînement reproductible (remplace le notebook)
+├── nslkdd.py            colonnes NSL-KDD, encodage partagé par les scripts
+└── train.py             entraînement + évaluation + docs/pr_curve.png
 nsl-kdd/                 notebook d'entraînement versionné (jeu de données hors git)
 ```
 
@@ -231,6 +234,27 @@ Le script affiche aussi le rappel par famille d'attaque (neptune, smurf,
 satan, …) et le détail TP/FP/FN/TN. Le `StandardScaler` utilisé à
 l'inférence (`okami/model/standard_scaler.pkl`) est régénérable à
 l'identique avec `fit_scaler.py` (donnée : `nsl-kdd/KDDTrain+.txt`).
+
+### Réentraîner le modèle
+
+`training/train.py` remplace le notebook (`nsl-kdd/traning.ipynb`) :
+mêmes données (`KDDTrain+`), même split (90/10, seed 43), mêmes
+15 features, mêmes hyperparamètres (ceux du `GridSearchCV` du notebook).
+Il évalue le modèle entraîné sur le split interne **et** sur
+`KDDTest+`, et écrit la courbe précision–rappel dans
+[`docs/pr_curve.png`](docs/pr_curve.png) :
+
+```
+.venv/Scripts/python training/train.py            # entraîne + évalue
+.venv/Scripts/python training/train.py --install  # + remplace okami/model/*.pkl
+```
+
+> ⚠️ Réentraîner avec la version actuelle de xgboost ne redonne pas le
+> modèle versionné à l'identique (mesuré le 09/12/2026 : split interne
+> 0,9985 d'accuracy, KDDTest+ AUC 0,972 / AP 0,974, mais rappel 0,685 au
+> seuil 0,5 contre 0,927 pour le modèle livré). Le `--install` est donc
+> à utiliser en connaissance de cause, puis à revalider avec
+> `evaluate_kddtest.py`.
 
 ## Licence
 

@@ -49,6 +49,12 @@
   `random_state=43`), `model/standard_scaler.pkl` est versionné et
   `ml.py` l'applique ; `evaluate_kddtest.py` mesure les métriques
   (accuracy 0,866 · F1 0,888 · AUC 0,931).
+- **Réentraînement reproductible (09/12/2026)** : `training/train.py`
+  remplace le notebook (même pipeline, courbe PR dans
+  `docs/pr_curve.png`, AP 0,974) ; `training/nslkdd.py` factorise
+  colonnes/encodage partagés par `fit_scaler.py` et
+  `evaluate_kddtest.py`. Non installé : le modèle réentraîné diffère
+  du livré (rappel KDDTest+ 0,685 vs 0,927 au seuil 0,5).
 - Interface par défaut sécurisée (plus d'`IndexError` sur `ifaces[1]`),
   chemins du logo/icône/PCAP absolus (fonctionne quel que soit le CWD).
 
@@ -105,8 +111,13 @@ paquets → suivi de flux (5-tuple) → 15 features NSL-KDD → XGBoost → (lab
    `ml.py`, `model/standard_scaler.pkl`) sur les 22 544 connexions du
    jeu de test — **accuracy 0,866 · précision 0,852 · rappel 0,927 ·
    F1 0,888 · ROC AUC 0,931**, avec rappel par famille d'attaque.
-   ⬜ Reste : courbe PR, script `training/train.py` qui remplace le
-   notebook.
+   ✅ **Courbe PR + réentraînement reproductible** : `training/train.py`
+   (pipeline identique au notebook, `training/nslkdd.py` partagé avec
+   `fit_scaler.py` et `evaluate_kddtest.py`) écrit
+   `docs/pr_curve.png` (AP mesurée 0,974 sur le modèle réentraîné).
+   Attention : réentraîner avec le xgboost actuel ne redonne pas le
+   modèle versionné à l'identique (KDDTest+ : AUC 0,972 mais rappel
+   0,685 au seuil 0,5, contre 0,927 livré) — `--install` non appliqué.
 
 > ⚠️ **Point d'attention** : un modèle entraîné sur NSL-KDD appliqué à du
 > trafic réel produit souvent du faux positif. → Livré en **mode
@@ -264,5 +275,6 @@ de données restent hors git), ~~D9 (métier vs GUI)~~ ✅, ~~D10 (tests, CI,
 README)~~ ✅. **Aucune dette restante.**
 
 **Ouvert (non décidé)** : GIF de démonstration (nécessite un enregistrement
-d'écran), mode bannissement actif (lot 6, à cadrer), courbe PR et
-`training/train.py` qui remplacerait le notebook (reste du lot 3).
+d'écran — mis de côté pour l'instant), mode bannissement actif (lot 6, à
+cadrer). Le reste du lot 3 (évaluation KDDTest+, courbe PR,
+`training/train.py`) est terminé.

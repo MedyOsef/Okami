@@ -19,7 +19,6 @@ Donnée : nsl-kdd/KDDTest+.txt (hors git, ~3,4 Mo).
 """
 from __future__ import annotations
 
-import csv
 import sys
 import time
 from pathlib import Path
@@ -32,28 +31,13 @@ from sklearn.metrics import (
 )
 
 from okami import ml
+from training.nslkdd import IDX, encode_row, load_rows
 
 BASE_DIR = Path(__file__).resolve().parent
 TEST_FILE = BASE_DIR / "nsl-kdd" / "KDDTest+.txt"
 
-# Colonnes NSL-KDD (identiques au notebook, cellule « columns = [...] »).
-COLUMNS = [
-    "duration", "protocol_type", "service", "flag", "src_bytes",
-    "dst_bytes", "land", "wrong_fragment", "urgent", "hot",
-    "num_failed_logins", "logged_in", "num_compromised", "root_shell",
-    "su_attempted", "num_root", "num_file_creations", "num_shells",
-    "num_access_files", "num_outbound_cmds", "is_host_login",
-    "is_guest_login", "count", "srv_count", "serror_rate",
-    "srv_serror_rate", "rerror_rate", "srv_rerror_rate", "same_srv_rate",
-    "diff_srv_rate", "srv_diff_host_rate", "dst_host_count",
-    "dst_host_srv_count", "dst_host_same_srv_rate",
-    "dst_host_diff_srv_rate", "dst_host_same_src_port_rate",
-    "dst_host_srv_diff_host_rate", "dst_host_serror_rate",
-    "dst_host_srv_serror_rate", "dst_host_rerror_rate",
-    "dst_host_srv_rerror_rate", "attack", "level",
-]
-IDX = {name: i for i, name in enumerate(COLUMNS)}
-# Maps d'encodage = index LabelEncoder sur KDDTrain+ (cf. okami.ml).
+# Maps d'encodage = index LabelEncoder sur KDDTrain+ (cf. okami.ml) :
+# évalue le pipeline de production tel quel, sans relire KDDTrain+.
 ENCODERS = {
     "protocol_type": ml.PROTOCOL_MAP,
     "service": ml.SERVICE_MAP,
@@ -73,24 +57,14 @@ def build_xy(path: Path
     y_rows: list[bool] = []      # True = attaque
     families: list[str] = []
     unknown = 0
-    with path.open(encoding="utf-8", newline="") as fh:
-        for row in csv.reader(fh):
-            if len(row) != len(COLUMNS):
-                continue
-            values: list[float] = []
-            for name in ml.FEATURES:
-                if name in ENCODERS:
-                    idx = ENCODERS[name].get(row[IDX[name]])
-                    if idx is None:
-                        idx = -1
-                        unknown += 1
-                    values.append(float(idx))
-                else:
-                    values.append(float(row[IDX[name]]))
-            x_rows.append(values)
-            attack = row[IDX["attack"]]
-            y_rows.append(attack != "normal")
-            families.append(attack)
+    for row in load_rows(path):
+        x_rows.append(encode_row(row, ENCODERS, ml.FEATURES))
+        unknown += sum(
+            1 for name in ENCODERS if row[IDX[name]] not in ENCODERS[name]
+        )
+        attack = row[IDX["attack"]]
+        y_rows.append(attack != "normal")
+        families.append(attack)
     return (np.asarray(x_rows, dtype=np.float64),
             np.asarray(y_rows, dtype=bool), families, unknown)
 
