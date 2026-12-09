@@ -239,6 +239,23 @@ else:
 
 sg.theme("DarkGrey15")
 
+# Palette « sombre type VS Code » du restylage (09/12/2026) : fonds
+# profonds, panneaux légèrement relevés, accent bleu, texte atténué.
+UI_BG = "#1e1e1e"        # fond fenêtre / éditeur
+UI_PANEL = "#252526"     # panneaux (cadres)
+UI_PANEL2 = "#2d2d30"    # barre de statut, survol
+UI_BORDER = "#3c3c3c"    # bordures discrètes
+UI_TEXT = "#d4d4d4"      # texte principal
+UI_MUTED = "#9d9d9d"     # texte secondaire
+UI_ACCENT = "#0e639c"    # bleu VS Code (bouton principal)
+UI_ACCENT_D = "#094771"  # sélection
+UI_DANGER = "#f48771"    # alertes (rouge VS Code)
+UI_AMBER = "#d7ba7d"     # détections IA
+UI_BLUE = "#9cdcfe"      # paquets (bleu clair VS Code)
+UI_FONT = ("Segoe UI", 10)
+UI_FONT_B = ("Segoe UI", 10, "bold")
+UI_MONO = ("Consolas", 9)
+
 menu_def = [
     ["&File", ["&Open", "&Save::savekey", "---", "&Properties", "E&xit"]],
     [
@@ -259,137 +276,214 @@ menu_def = [
 ]
 
 logo_element = (
-    sg.Image(filename=logo_file, pad=((70, 0), 0))
+    sg.Image(filename=logo_file)
     if logo_file
-    else sg.Text("", pad=((70, 0), 0))
+    else sg.Text("", pad=((0, 0), 0))
 )
 
 layout = [
-    [sg.Menu(menu_def)],
     [
-        sg.Text("Interface:", font=("Helvetica Bold", 10)),
-        sg.Combo(
-            values=ifaces,
-            readonly=True,
-            key="-COMBO-",
-            enable_events=True,
-            default_value=capiface,
-            text_color="#f3f3f3",
-        ),
-        sg.Checkbox(
-            "Toutes les interfaces",
-            key="-allif-",
-            enable_events=True,
-            default=False,
-            text_color="#f3f3f3",
-            font=("Helvetica", 10),
-        ),
-        sg.Text("BPF Filters:", pad=((20, 0), 0)),
-        sg.Input(
-            key="-FILTERED-",
-            size=(70, 10),
-            font=("Helvetica", 13),
-            default_text="",
-            text_color="#f3f3f3",
-        ),
-        sg.Button(
-            "Apply",
-            key="-apply-",
-            button_color=("#f3f3f3", "#0a85d9"),
-            size=(10, None),
-            font=("Helvetica Bold", 11),
-        ),
-        logo_element,
+        sg.Menu(
+            menu_def,
+            background_color=UI_PANEL,
+            text_color=UI_TEXT,
+            font=UI_FONT,
+        )
     ],
     [
-        sg.Button("Start Capture", key="-startcap-", button_color=("#f3f3f3", "#0a85d9")),
-        sg.Button("Stop Capture", key="-stopcap-", disabled=True),
-        sg.Button("Save Capture", key="-savepcap-", disabled=True),
-    ],
-    [
-        sg.Text("ALL PACKETS", font=("Helvetica Bold", 14), size=(52, None), justification="left"),
-        sg.Text(
-            "ALERT PACKETS",
-            font=("Helvetica Bold", 14),
-            pad=((237, 0), 0),
-            size=(70, None),
-            justification="left",
-        ),
-    ],
-    [
-        # Widget virtuel (ttk.Treeview) : des milliers de lignes sans
-        # reconstruction complète — voir lot 8 de la ROADMAP.
-        sg.Table(
-            values=[],
-            headings=["Paquet capturé (résumé — horodatage)"],
-            key="-pktsall-",
-            enable_events=True,
-            auto_size_columns=False,
-            col_widths=[104],
-            num_rows=20,
-            font=("Helvetica", 11),
-            text_color="#0a85d9",
-            justification="left",
-            background_color="#282828",
-            alternating_row_color="#1e1e1e",
-            selected_row_colors=("#f3f3f3", "#0a85d9"),
-        ),
-        sg.Listbox(
-            key="-alerts-",
-            size=(80, 20),
-            font=("Helvetica", 12),
-            values=[],
-            enable_events=True,
-            text_color="red",
-        ),
-    ],
-    [
-        sg.Canvas(key="-CANVAS-"),
-        sg.Column(
+        sg.Frame(
+            "Capture",
             [
-                [sg.Text("LOGS", font=("Helvetica Bold", 14))],
+                [
+                    sg.Text("Interface :", font=UI_FONT_B,
+                            background_color=UI_PANEL),
+                    sg.Combo(
+                        values=ifaces,
+                        readonly=True,
+                        key="-COMBO-",
+                        enable_events=True,
+                        default_value=capiface,
+                        text_color=UI_TEXT,
+                        background_color=UI_BORDER,
+                        font=UI_FONT,
+                    ),
+                    sg.Checkbox(
+                        "Toutes les interfaces",
+                        key="-allif-",
+                        enable_events=True,
+                        default=False,
+                        text_color=UI_TEXT,
+                        background_color=UI_PANEL,
+                        font=UI_FONT,
+                    ),
+                    sg.Text("Filtre BPF :", font=UI_FONT_B,
+                            background_color=UI_PANEL, pad=((16, 0), 0)),
+                    sg.Input(
+                        key="-FILTERED-",
+                        size=(64, 1),
+                        font=UI_MONO,
+                        default_text="",
+                        text_color=UI_TEXT,
+                        background_color=UI_PANEL2,
+                        expand_x=True,
+                    ),
+                    sg.Button(
+                        "Appliquer",
+                        key="-apply-",
+                        button_color=(UI_TEXT, UI_PANEL2),
+                        font=UI_FONT_B,
+                    ),
+                ],
+                [
+                    sg.Button(
+                        "▶  Démarrer",
+                        key="-startcap-",
+                        button_color=("#ffffff", UI_ACCENT),
+                        font=UI_FONT_B,
+                        size=(14, None),
+                    ),
+                    sg.Button(
+                        "■  Arrêter",
+                        key="-stopcap-",
+                        button_color=(UI_TEXT, UI_PANEL2),
+                        font=UI_FONT_B,
+                        size=(14, None),
+                        disabled=True,
+                    ),
+                    sg.Button(
+                        "Enregistrer la capture…",
+                        key="-savepcap-",
+                        button_color=(UI_TEXT, UI_PANEL2),
+                        font=UI_FONT_B,
+                        disabled=True,
+                    ),
+                    sg.Push(background_color=UI_PANEL),
+                    logo_element,
+                ],
+            ],
+            background_color=UI_PANEL,
+            title_color=UI_TEXT,
+            font=UI_FONT_B,
+            expand_x=True,
+        )
+    ],
+    [
+        sg.Frame(
+            "Paquets capturés",
+            [
+                [
+                    # Widget virtuel (ttk.Treeview) : des milliers de lignes
+                    # sans reconstruction complète — voir lot 8 de la ROADMAP.
+                    sg.Table(
+                        values=[],
+                        headings=["Paquet capturé (résumé — horodatage)"],
+                        key="-pktsall-",
+                        enable_events=True,
+                        auto_size_columns=False,
+                        col_widths=[104],
+                        num_rows=13,
+                        font=UI_MONO,
+                        text_color=UI_BLUE,
+                        justification="left",
+                        background_color=UI_BG,
+                        alternating_row_color=UI_PANEL,
+                        selected_row_colors=("#ffffff", UI_ACCENT_D),
+                        expand_x=True,
+                        expand_y=True,
+                    )
+                ]
+            ],
+            background_color=UI_PANEL,
+            title_color=UI_TEXT,
+            font=UI_FONT_B,
+            expand_x=True,
+            expand_y=True,
+        ),
+        sg.Frame(
+            "Alertes",
+            [
+                [
+                    sg.Listbox(
+                        key="-alerts-",
+                        size=(80, 13),
+                        font=UI_MONO,
+                        values=[],
+                        enable_events=True,
+                        text_color=UI_DANGER,
+                        background_color=UI_BG,
+                        expand_x=True,
+                        expand_y=True,
+                    )
+                ]
+            ],
+            background_color=UI_PANEL,
+            title_color=UI_DANGER,
+            font=UI_FONT_B,
+            expand_x=True,
+            expand_y=True,
+        ),
+    ],
+    [
+        sg.Frame(
+            "Protocoles en direct",
+            [[sg.Canvas(key="-CANVAS-", size=(440, 260), expand_x=True)]],
+            background_color=UI_PANEL,
+            title_color=UI_TEXT,
+            font=UI_FONT_B,
+            expand_x=True,
+        ),
+        sg.Frame(
+            "Journaux",
+            [
                 [
                     sg.Listbox(
                         key="-logs-",
-                        size=(66, 29),
-                        font=("Helvetica", 9),
+                        size=(66, 17),
+                        font=UI_MONO,
                         values=[],
                         enable_events=True,
-                        text_color="white",
+                        text_color=UI_TEXT,
+                        background_color=UI_BG,
+                        expand_x=True,
                     )
-                ],
-            ]
+                ]
+            ],
+            background_color=UI_PANEL,
+            title_color=UI_TEXT,
+            font=UI_FONT_B,
+            expand_x=True,
         ),
-        sg.Column(
+        sg.Frame(
+            "Menaces IA (XGBoost)",
             [
-                [
-                    sg.Text(
-                        "MENACES IA (XGBoost)",
-                        font=("Helvetica Bold", 14),
-                        text_color="#ff9900",
-                    )
-                ],
                 [
                     sg.Listbox(
                         key="-ml-",
-                        size=(46, 29),
-                        font=("Helvetica", 9),
+                        size=(46, 17),
+                        font=UI_MONO,
                         values=[],
                         enable_events=True,
-                        text_color="#ff9900",
+                        text_color=UI_AMBER,
+                        background_color=UI_BG,
+                        expand_x=True,
                     )
-                ],
+                ]
             ],
-            pad=((10, 0), (0, 0)),
+            background_color=UI_PANEL,
+            title_color=UI_AMBER,
+            font=UI_FONT_B,
+            expand_x=True,
         ),
     ],
     [
         sg.Text(
             "Prêt.",
             key="-STATUS-",
-            font=("Helvetica", 10),
-            text_color="#f3f3f3",
+            font=UI_FONT,
+            text_color=UI_TEXT,
+            background_color=UI_PANEL2,
             expand_x=True,
+            pad=((8, 8), (5, 5)),
         )
     ],
 ]
@@ -400,8 +494,9 @@ window = sg.Window(
     icon=str(config.PACKAGE_DIR / "assets" / "logo.ico"),
     finalize=True,
     location=(0, 0),
+    background_color=UI_BG,
 )
-window.TKroot.geometry("1480x950")
+window.TKroot.geometry("1480x980")
 
 add_log(f"Okami démarré — journal : {config.log_dir}")
 if not config.CONFIG_FILE.exists():
@@ -757,14 +852,16 @@ def stop_capture():
 def apply_capture_ui(active):
     """Passe l'interface en mode capture (True) ou arrêt (False)."""
     window["-startcap-"].update(
-        button_color=("#f3f3f3", "#606060" if active else "#2e4499"),
+        button_color=("#ffffff", UI_BORDER if active else UI_ACCENT),
         disabled=active,
     )
     window["-stopcap-"].update(
-        button_color=("#f3f3f3", "#d60000" if active else "#606060"),
+        button_color=("#ffffff", "#a1260d" if active else UI_BORDER),
         disabled=not active,
     )
-    window["-savepcap-"].update(disabled=active)
+    window["-savepcap-"].update(
+        button_color=(UI_TEXT, UI_PANEL2), disabled=active,
+    )
     # La sélection multiple désactive la liste déroulante.
     window["-COMBO-"].update(disabled=active or _capture_all)
     window["-FILTERED-"].update(disabled=active)
@@ -1142,17 +1239,19 @@ def update_graph(i):
     """Recalcul du diagramme en barres (lecture O(1) des compteurs)."""
     plt.cla()
     plt.bar(proto_counts.keys(), proto_counts.values(),
-            color=["blue", "green", "red", "purple"])
-    plt.title("Packet Distribution by Protocol", color="white")
-    plt.xlabel("Protocol", color="white")
-    plt.ylabel("Number of Packets", color="white")
+            color=["#569cd6", "#4ec9b0", "#f48771", "#d7ba7d"])
+    for spine in ax.spines.values():
+        spine.set_color(UI_BORDER)
+    plt.title("Distribution des paquets par protocole", color=UI_TEXT)
+    plt.xlabel("Protocole", color=UI_TEXT)
+    plt.ylabel("Nombre de paquets", color=UI_TEXT)
 
 
 fig, ax = plt.subplots()
-fig.patch.set_facecolor("#282828")
-ax.set_facecolor("#1e1e1e")
-ax.tick_params(axis="x", colors="white")
-ax.tick_params(axis="y", colors="white")
+fig.patch.set_facecolor(UI_PANEL)
+ax.set_facecolor(UI_BG)
+ax.tick_params(axis="x", colors=UI_TEXT)
+ax.tick_params(axis="y", colors=UI_TEXT)
 ani = animation.FuncAnimation(
     fig, update_graph, interval=1000, cache_frame_data=False
 )

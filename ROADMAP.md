@@ -74,6 +74,11 @@
   déduit de l'extension du fichier choisi (`.pcapng` par défaut,
   recommandé ; `.pcap` classique sinon) via `write_capture()` —
   aller-retour export→rejeu vérifié.
+- **Interface restylée (09/12/2026)** : thème sombre type VS Code dans
+  FreeSimpleGUI (palette `#1e1e1e/#252526`, panneaux titrés Capture /
+  Paquets / Alertes / Protocoles / Journaux / Menaces IA, Segoe UI +
+  Consolas, boutons accentués, graphe Matplotlib assorti) — mêmes clés
+  d'éléments et même comportement, vérifié par capture et intégration.
 - Interface par défaut sécurisée (plus d'`IndexError` sur `ifaces[1]`),
   chemins du logo/icône/PCAP absolus (fonctionne quel que soit le CWD).
 

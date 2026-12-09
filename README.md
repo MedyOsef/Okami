@@ -61,10 +61,12 @@ l'interface et, si vous le souhaitez, sur Discord.
   rien envoyer, tant que le modèle n'est pas validé sur votre trafic.
 - **Alertes Discord** : webhook asynchrone (jamais bloquant pour la capture),
   URLs de secrets hors du dépôt via `OKAMI_WEBHOOK_URL`.
-- **Interface** : FreeSimpleGUI (fork LGPL de PySimpleGUI) + graphique
-  Matplotlib des protocoles, barre d'état (flux IA, saturation mémoire),
-  menu **Outils** (tableau de bord, top des suspects, exports CSV/JSON,
-  rapport quotidien).
+- **Interface** : FreeSimpleGUI (fork LGPL de PySimpleGUI), thème sombre
+  type VS Code (panneaux titrés, accent bleu, Segoe UI/Consolas) +
+  graphique Matplotlib des protocoles dans la même palette, barre
+  d'état (flux IA, saturation mémoire), menu **Outils** (tableau de
+  bord, top des suspects, rejeu PCAP, exports CSV/JSON, rapport
+  quotidien).
 
 ## Installation
 
