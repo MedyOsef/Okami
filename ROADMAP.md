@@ -67,7 +67,9 @@
   via `ml.infer(now=...)` pour les captures historiques ; rapports
   texte ou JSON, exclusion d'IP locales (`--local-ip`) et entrée de
   menu GUI **Outils → Rejouer un PCAP...** (thread dédié, refus si une
-  capture est en cours — état IA partagé).
+  capture est en cours — état IA partagé). Bug d'événement menu corrigé :
+  FreeSimpleGUI renvoie `"Texte::clé"`, normalisé avant dispatch (les
+  autres menus `::clé` étaient touchés aussi).
 - Interface par défaut sécurisée (plus d'`IndexError` sur `ifaces[1]`),
   chemins du logo/icône/PCAP absolus (fonctionne quel que soit le CWD).
 

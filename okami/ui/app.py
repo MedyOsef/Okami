@@ -1163,12 +1163,26 @@ draw_figure(window["-CANVAS-"].TKCanvas, fig)
 # ---------------------------------------------------------------------------
 # Boucle principale : une seule boucle, aucun blocage imbriqué
 # ---------------------------------------------------------------------------
+def _normalize_menu_event(event):
+    """Extrait la clé d'un événement de menu ``"Texte::clé"``.
+
+    FreeSimpleGUI (5.3) renvoie l'événement complet du menu
+    (``"Rejouer un PCAP...::replay_pcap"``) et non la seule clé :
+    sans cette normalisation, aucun handler ``::clé`` ne matche et le
+    clic semble ne rien faire. Les autres événements sont inchangés.
+    """
+    if isinstance(event, str) and "::" in event:
+        return event.rsplit("::", 1)[-1]
+    return event
+
+
 def main():
     """Boucle d'événements de l'application."""
     global capiface, _capture_all
 
     while True:
         event, values = window.read(timeout=UI_REFRESH_MS)
+        event = _normalize_menu_event(event)
 
         if event in (sg.WIN_CLOSED, "Exit"):
             break

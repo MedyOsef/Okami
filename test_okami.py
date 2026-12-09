@@ -292,6 +292,15 @@ def main():
     print("\n8bis. Rejeu PCAP depuis l'interface (menu Outils)")
     _menu_flat = str(okami.menu_def)
     check("menu_rejeu_pcap_present", "replay_pcap" in _menu_flat)
+    # L'événement Tk réel est "Texte::clé" (vérifié par invocation du menu) :
+    # la normalisation doit retrouver la clé attendue par le handler.
+    check("menu_event_normalise_rejeu",
+          okami._normalize_menu_event("Rejouer un PCAP...::replay_pcap")
+          == "replay_pcap")
+    check("menu_event_normalise_dash",
+          okami._normalize_menu_event("Tableau de bord::dash") == "dash")
+    check("menu_event_sans_cle_inchange",
+          okami._normalize_menu_event("Exit") == "Exit")
     check("rejeu_refuse_pendant_capture",
           not okami.sniffer.wanted)   # capture arrêtée à ce stade des tests
     from scapy.utils import wrpcap as _wrpcap
