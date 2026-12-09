@@ -360,18 +360,21 @@ def _prune(now):
             records.popleft()
 
 
-def infer(threshold=None):
+def infer(threshold=None, now=None):
     """Inférence par flux. Retourne les nouvelles détections au-dessus du seuil.
 
     Chaque flux n'est signalé qu'une seule fois (``flow.alerted``), mais il
     reste réévalué à chaque passage : sa classification peut évoluer.
+
+    ``now`` permet le rejeu d'un PCAP historique (``okami.core.replay``) :
+    les horodatages des flux sont ceux des paquets, pas l'heure murale.
     """
     if not enabled:
         return []
     if threshold is None:
         threshold = config.ml_threshold
 
-    now = time.time()
+    now = time.time() if now is None else now
     _prune(now)
 
     rows, flows = [], []

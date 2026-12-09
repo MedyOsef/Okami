@@ -61,6 +61,11 @@
   8 points de rappel (0,842) pour 3 points de précision (0,883).
   Défaut `[ML] threshold` abaissé à **0,60** (milieu du plateau ;
   meilleur seuil fin mesuré : 0,63, F1 0,889).
+- **Rejeu PCAP hors ligne (09/12/2026)** : `okami/core/replay.py` +
+  script `replay_pcap.py` — rejoue un `.pcap` dans les détecteurs avec
+  les horodatages d'origine (fenêtres temporelles justes), option IA
+  via `ml.infer(now=...)` pour les captures historiques ; rapports
+  texte ou JSON, exclusion d'IP locales (`--local-ip`).
 - Interface par défaut sécurisée (plus d'`IndexError` sur `ifaces[1]`),
   chemins du logo/icône/PCAP absolus (fonctionne quel que soit le CWD).
 

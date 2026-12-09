@@ -28,6 +28,11 @@ l'interface et, si vous le souhaitez, sur Discord.
   **Simulation par défaut** : les blocages sont audités sans jamais
   modifier le pare-feu ; le blocage réel (`active`, netsh/iptables)
   ne s'active que si vous le demandez explicitement.
+- **Rejeu PCAP hors ligne** (`replay_pcap.py`) : rejoue un fichier
+  `.pcap` dans tous les détecteurs avec ses horodatages d'origine
+  (règles, score, IA en option `--ml`), sans capture réseau — analyse
+  a posteriori, tests sur trafic réel et démos. `--local-ip` exclut
+  vos IP, `--json` exporte le rapport.
 - **Persistance** : historique SQLite des alertes (`[Storage]`, rétention
   configurable), **exports CSV/JSON**, **tableau de bord** (débit, uptime,
   protocoles, top des sources) et **rapport quotidien** envoyé sur Discord
@@ -173,7 +178,8 @@ okami/
 │   ├── capture.py       threads de capture (multi-interfaces + watchdog)
 │   ├── metrics.py       temps de traitement, débit, échantillonnage
 │   ├── pcap_writer.py   rotation des PCAP (fichiers tournants de 100 Mo)
-│   └── ban.py           bannissement : décision combinée, simulation, pare-feu
+│   ├── ban.py           bannissement : décision combinée, simulation, pare-feu
+│   └── replay.py        rejeu PCAP hors ligne (horodatages d'origine)
 ├── detection/
 │   ├── rules.py          RuleSet : seuils lus dans okami.conf [Rules]
 │   ├── scans.py          scans SYN / FIN / NULL / XMAS
@@ -193,6 +199,7 @@ tests/                   tests pytest (aucune fenêtre ouverte)
 build_exe.py             construction de l'exécutable PyInstaller
 fit_scaler.py            régénère model/standard_scaler.pkl (depuis KDDTrain+)
 evaluate_kddtest.py      évaluation du modèle sur KDDTest+
+replay_pcap.py           rejeu hors ligne d'un fichier .pcap
 training/                réentraînement reproductible (remplace le notebook)
 ├── nslkdd.py            colonnes NSL-KDD, encodage partagé par les scripts
 └── train.py             entraînement + évaluation + docs/pr_curve.png

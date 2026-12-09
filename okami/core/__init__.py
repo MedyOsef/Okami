@@ -4,6 +4,7 @@ from .capture import Sniffer
 from .metrics import Metrics, rss_mb, sample_step
 from .packets import PacketStore
 from .pcap_writer import PcapRotator, next_path, should_rotate
+from .replay import ReplayAlert, ReplayReport, replay_packets
 
 __all__ = [
     "BanDecision",
@@ -11,9 +12,12 @@ __all__ = [
     "Metrics",
     "PacketStore",
     "PcapRotator",
+    "ReplayAlert",
+    "ReplayReport",
     "Sniffer",
     "ban_command",
     "next_path",
+    "replay_packets",
     "rss_mb",
     "sample_step",
     "should_rotate",
