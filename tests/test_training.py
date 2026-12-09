@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import numpy as np
 
+import evaluate_kddtest as ev
 from training import nslkdd
 from training import train as train_mod
 
@@ -125,3 +126,34 @@ def test_main_without_data_files_returns_2(tmp_path, monkeypatch):
     monkeypatch.setattr(train_mod, "TRAIN_FILE", missing)
     monkeypatch.setattr(train_mod, "TEST_FILE", missing)
     assert train_mod.main([]) == 2
+
+
+# ------------------------------------------------------- balayage de seuils
+def test_threshold_sweep_counts():
+    y_true = np.array([True, True, False, False])
+    proba = np.array([0.9, 0.2, 0.7, 0.1])
+    rows = ev.threshold_sweep(y_true, proba, [0.5])
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["threshold"] == 0.5
+    assert (row["tp"], row["fp"], row["fn"], row["tn"]) == (1, 1, 1, 1)
+    assert row["precision"] == 0.5 and row["recall"] == 0.5
+    assert row["f1"] == 0.5 and row["accuracy"] == 0.5
+
+
+def test_threshold_sweep_low_threshold_detects_more():
+    """Abaisser le seuil : rappel qui monte, jamais l'inverse."""
+    y_true = np.array([True, False] * 10)
+    proba = np.linspace(0.05, 0.95, 20)
+    rows = ev.threshold_sweep(y_true, proba, [0.2, 0.5, 0.8])
+    recalls = [r["recall"] for r in rows]
+    assert recalls == sorted(recalls, reverse=True)
+
+
+def test_best_by_f1_picks_maximum():
+    rows = [
+        {"threshold": 0.3, "f1": 0.80},
+        {"threshold": 0.6, "f1": 0.89},
+        {"threshold": 0.9, "f1": 0.85},
+    ]
+    assert ev.best_by_f1(rows)["threshold"] == 0.6

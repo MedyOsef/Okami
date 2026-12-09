@@ -26,7 +26,9 @@ pcap_path = /etc/okami/pcapfiles
 # Détection par le modèle XGBoost (model/xgboost_model.pkl)
 enabled = true
 # Seuil de probabilité d'attaque pour signaler un flux (0.0 - 1.0)
-threshold = 0.85
+# 0.60 = optimum F1 mesuré sur KDDTest+ (plateau 0.50-0.64, falaise dès
+# 0.65) ; relevez-le pour moins de bruit, baissez-le pour plus de rappel.
+threshold = 0.60
 # Nombre de paquets entre deux inférences (pas par paquet : coût CPU)
 check_packets = 50
 # Paquets minimum dans un flux avant de le juger

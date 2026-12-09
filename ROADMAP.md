@@ -55,6 +55,12 @@
   colonnes/encodage partagés par `fit_scaler.py` et
   `evaluate_kddtest.py`. Non installé : le modèle réentraîné diffère
   du livré (rappel KDDTest+ 0,685 vs 0,927 au seuil 0,5).
+- **Seuil IA optimisé (09/12/2026)** : balayage des seuils dans
+  `evaluate_kddtest.py` — F1 maximal (0,888) sur un plateau 0,50-0,64
+  avec falaise de rappel dès 0,65 ; l'ancien défaut 0,85 perdait
+  8 points de rappel (0,842) pour 3 points de précision (0,883).
+  Défaut `[ML] threshold` abaissé à **0,60** (milieu du plateau ;
+  meilleur seuil fin mesuré : 0,63, F1 0,889).
 - Interface par défaut sécurisée (plus d'`IndexError` sur `ifaces[1]`),
   chemins du logo/icône/PCAP absolus (fonctionne quel que soit le CWD).
 

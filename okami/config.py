@@ -132,7 +132,11 @@ log_enabled = _as_bool(_get("Files", "login"), True)
 # journalisent, mais rien n'est envoyé sur Discord.
 ml_enabled = _as_bool(_get("ML", "enabled"), True)
 ml_alert = _as_bool(_get("ML", "alert"), False)
-ml_threshold = _as_float(_get("ML", "threshold"), 0.85)
+# Seuil par défaut issu du balayage KDDTest+ (evaluate_kddtest.py) : F1
+# maximal sur un plateau 0,50-0,64, avec une falaise de rappel dès 0,65.
+# 0,60 est au milieu du plateau — 0,85 ne gagnait que 3 points de
+# précision pour 8 points de rappel perdus.
+ml_threshold = _as_float(_get("ML", "threshold"), 0.60)
 ml_check_packets = max(1, _as_int(_get("ML", "check_packets"), 50))
 ml_min_packets = max(1, _as_int(_get("ML", "min_packets"), 4))
 

@@ -93,7 +93,7 @@ cp okami.conf.example okami.conf   # Windows : copy okami.conf.example okami.con
 | `[General]` | `webhook_url`| webhook Discord (**vide** = alertes locales)  |
 | `[Files]`   | `login_path` / `pcap_path` | journaux et captures              |
 | `[ML]`      | `enabled`    | active l'IA                                   |
-| `[ML]`      | `threshold`  | probabilité minimum d'attaque (0.85)          |
+| `[ML]`      | `threshold`  | probabilité minimum d'attaque (0.60, optimum F1 sur KDDTest+) |
 | `[ML]`      | `check_packets` | paquets entre deux inférences (50)         |
 | `[ML]`      | `alert`      | `true` = envoyer les détections IA sur Discord |
 | `[Rules]`   | `window` / `purge_every` | fenêtre glissante (20 s) et purge mémoire |
@@ -240,10 +240,20 @@ pipeline exact de production (15 features, mêmes encodages, même
 |---|---|---|---|---|
 | 0,866 | 0,852 | 0,927 | 0,888 | 0,931 |
 
+(Taux calculés au seuil par défaut de `predict`, soit 0,50.)
+
 Le script affiche aussi le rappel par famille d'attaque (neptune, smurf,
 satan, …) et le détail TP/FP/FN/TN. Le `StandardScaler` utilisé à
 l'inférence (`okami/model/standard_scaler.pkl`) est régénérable à
 l'identique avec `fit_scaler.py` (donnée : `nsl-kdd/KDDTrain+.txt`).
+
+**Seuil de décision** : le script balaye aussi les seuils de
+`[ML] threshold`. Le F1 plafonne entre 0,50 et 0,64 (0,888) puis chute
+dès 0,65 (rappel 0,922 → 0,885) ; à 0,85 on ne gagne que 3 points de
+précision (0,883) pour 8 points de rappel perdus (0,842). Le défaut
+livré est donc **0,60**, au milieu du plateau. Nuance : KDDTest+
+contient 57 % d'attaques, bien plus qu'un réseau réel — la précision
+réelle y sera moindre, d'où le mode observation par défaut.
 
 ### Réentraîner le modèle
 

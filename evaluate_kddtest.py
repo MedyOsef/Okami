@@ -12,7 +12,9 @@ pipeline **exact** de l'inférence de production (``okami.ml``) :
 - même ``StandardScaler`` (``model/standard_scaler.pkl``, régénérable
   par ``fit_scaler.py``) ;
 
-puis mesure les métriques binaires du modèle versionné sur KDDTest+.
+puis mesure les métriques binaires du modèle versionné sur KDDTest+ et
+balaye les seuils de décision (le ``threshold`` de ``[ML]``) : précision,
+rappel et F1 par seuil, avec le seuil maximisant le F1.
 
 Usage :  .venv/Scripts/python evaluate_kddtest.py
 Donnée : nsl-kdd/KDDTest+.txt (hors git, ~3,4 Mo).
@@ -67,6 +69,42 @@ def build_xy(path: Path
         families.append(attack)
     return (np.asarray(x_rows, dtype=np.float64),
             np.asarray(y_rows, dtype=bool), families, unknown)
+
+
+def threshold_sweep(y_true: np.ndarray, proba: np.ndarray,
+                    thresholds) -> list[dict[str, float]]:
+    """Métriques binaires pour chaque seuil de décision appliqué à ``proba``.
+
+    ``y_true`` est booléen (True = attaque), ``proba`` = P(attaque).
+    """
+    rows: list[dict[str, float]] = []
+    for threshold in thresholds:
+        pred = proba >= threshold
+        tp = int(np.sum(y_true & pred))
+        fp = int(np.sum(~y_true & pred))
+        fn = int(np.sum(y_true & ~pred))
+        tn = int(np.sum(~y_true & ~pred))
+        precision = tp / (tp + fp) if tp + fp else 0.0
+        recall = tp / (tp + fn) if tp + fn else 0.0
+        f1 = (
+            2 * precision * recall / (precision + recall)
+            if precision + recall else 0.0
+        )
+        rows.append({
+            "threshold": float(threshold),
+            "precision": precision,
+            "recall": recall,
+            "f1": f1,
+            "accuracy": (tp + tn) / len(y_true) if len(y_true) else 0.0,
+            "tp": float(tp), "fp": float(fp),
+            "fn": float(fn), "tn": float(tn),
+        })
+    return rows
+
+
+def best_by_f1(rows: list[dict[str, float]]) -> dict[str, float]:
+    """Ligne de balayage au meilleur F1 (le premier en cas d'égalité)."""
+    return max(rows, key=lambda r: r["f1"])
 
 
 def main() -> int:
@@ -126,6 +164,29 @@ def main() -> int:
     if unknown:
         print(f"Valeurs catégorielles inconnues des maps : {unknown} "
               f"(encodées en -1)")
+
+    # Balayage des seuils : le seuil de production ([ML] threshold) arbitre
+    # précision (bruit) contre rappel (attaques manquées). Sur KDDTest+,
+    # le F1 plafonne entre 0,50 et 0,64 puis chute à 0,65 (falaise de
+    # rappel) : le défaut livré est 0,60, au milieu du plateau.
+    sweep = threshold_sweep(y_true, attack_proba,
+                            [0.5, 0.6, 0.7, 0.85, 0.9, 0.95])
+    print("-" * 62)
+    print("Seuil de décision (P(attaque) >= seuil) :")
+    print(f"  {'seuil':>6} {'préc.':>6} {'rappel':>7} {'F1':>6} "
+          f"{'FP':>6} {'FN':>6}")
+    for row in sweep:
+        print(f"  {row['threshold']:6.2f} {row['precision']:6.3f} "
+              f"{row['recall']:7.3f} {row['f1']:6.3f} "
+              f"{int(row['fp']):6d} {int(row['fn']):6d}")
+    fine = threshold_sweep(
+        y_true, attack_proba, [i / 100 for i in range(1, 100)],
+    )
+    best = best_by_f1(fine)
+    print(f"  Meilleur F1 : seuil {best['threshold']:.2f} "
+          f"(préc. {best['precision']:.3f}, rappel {best['recall']:.3f}, "
+          f"F1 {best['f1']:.3f}) — défaut configuré : "
+          f"{ml.config.ml_threshold:.2f}")
 
     # Rappel par famille d'attaque : où le modèle réussit / échoue.
     print("-" * 62)
