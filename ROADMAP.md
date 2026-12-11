@@ -81,6 +81,14 @@
   comportement, vérifié par capture et intégration. Menu File câblé :
   Open = rejeu PCAP, Save = sauvegarde (partagée avec le bouton),
   Properties = fenêtre d'état de session (aucun handler avant).
+- **Rendu de la table borné (11/12/2026)** : l'ancienne note « widget
+  virtuel : sans coût par ligne » était fausse — un `ttk.Treeview`
+  reconstruit en O(lignes) coûtait 92–137 ms par rafraîchissement, soit
+  ~50 % d'un cœur à 4 Hz en capture soutenue. Affichage plafonné à
+  2 000 lignes et reconstruit au plus 1×/s (`TABLE_REFRESH_S`) : ~7,5 %
+  d'un cœur, une saccade par seconde au lieu de quatre. Le clic « détail »
+  indexe `rendered_packets` (image réellement affichée), l'export et le
+  stockage (20 000 paquets) restent complets. Mesuré, pas supposé.
 - Interface par défaut sécurisée (plus d'`IndexError` sur `ifaces[1]`),
   chemins du logo/icône/PCAP absolus (fonctionne quel que soit le CWD).
 

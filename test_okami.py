@@ -131,7 +131,9 @@ def main():
     check("table_paquets_remplie", shown > 0, shown)
 
     print("\n5. Limitation mémoire : la liste affichée est bornée")
-    for _ in range(okami.MAX_VISIBLE + 50):
+    # Assez de paquets pour dépasser la borne d'affichage ET les seuils de
+    # performance ci-dessous, quelle que soit la valeur de MAX_VISIBLE.
+    for _ in range(max(okami.MAX_VISIBLE, 5_000) + 50):
         okami.pkt_process(_packet("198.51.100.1", flags="S"))
     _pump()
     check("visuel_borne_a_MAX_VISIBLE",

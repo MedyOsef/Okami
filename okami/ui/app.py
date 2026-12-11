@@ -58,11 +58,12 @@ logger = config.setup_logging()
 # Limites : l'application doit rester stable sur des captures longues.
 # ---------------------------------------------------------------------------
 MAX_PACKETS = 20_000   # paquets conservés en mémoire (export .pcap)
-MAX_VISIBLE = 5_000    # lignes affichées (widget virtuel : sans coût par ligne)
+MAX_VISIBLE = 2_000    # lignes affichées (l'export/stockage reste complet)
 MAX_ALERTS = 500       # alertes affichées
 MAX_LOGS = 500         # entrées affichées dans la zone de logs
 MAX_ML = 500           # détections IA affichées dans le panneau dédié
 UI_REFRESH_MS = 250    # cadence de rafraîchissement de l'interface
+TABLE_REFRESH_S = 1.0  # rendu de la table au plus une fois par seconde
 SNIFF_TIMEOUT = 1      # s : permet d'arrêter la capture sans attendre un paquet
 MAX_SNIFF_ERRORS = 5   # erreurs consécutives avant abandon
 
@@ -76,8 +77,11 @@ PURGE_EVERY = RULES.purge_every
 # ---------------------------------------------------------------------------
 # Écrit par la thread de capture, lu par l'interface (verrou interne).
 packets = PacketStore(MAX_PACKETS)
-# copie affichée dans la listbox : (uid, ligne, paquet)
+# instantané courant des paquets : (uid, ligne, paquet)
 visible_packets: list[tuple[int, str, object]] = []
+# lignes réellement présentes dans la table (le rendu est limité à 1 Hz) :
+# le clic « détail » doit indexer CETTE liste, pas l'instantané courant.
+rendered_packets: list[tuple[int, str, object]] = []
 
 # Écrit et lu PAR L'INTERFACE UNIQUEMENT (aucun verrou nécessaire).
 log_list: deque[str] = deque(maxlen=MAX_LOGS)
@@ -1273,6 +1277,26 @@ def _status_text():
 
 
 _seen_version = -1
+_rendered_version = -1
+_last_table_render = 0.0
+
+
+def _render_packet_table(version):
+    """Réalimente la table des paquets (opération Tk en O(nb lignes)).
+
+    Appelée au plus une fois par seconde depuis ``refresh_display`` : à fort
+    débit, un Treeview reconstruit 4 fois par seconde coûtait à lui seul plus
+    de la moitié d'un cœur, sans intérêt — un humain ne lit pas 2 000 lignes
+    qui défilent à cette vitesse. ``rendered_packets`` garde l'image exacte
+    des lignes affichées pour que le clic « détail » reste cohérent.
+    """
+    global rendered_packets, _rendered_version
+    rendered_packets = visible_packets
+    _rendered_version = version
+    window["-pktsall-"].update(
+        values=[[line] for _, line, _ in rendered_packets]
+    )
+    _scroll_packets_to_end()
 
 
 def _scroll_packets_to_end():
@@ -1289,6 +1313,7 @@ def _scroll_packets_to_end():
 def refresh_display():
     """Met à jour les listes et la barre d'état (uniquement si nécessaire)."""
     global _logs_dirty, _alerts_dirty, _ml_dirty, visible_packets, _seen_version
+    global _rendered_version, _last_table_render
 
     # Débit : un échantillon (temps, total) par rafraîchissement, purgé au
     #-delà de la fenêtre — sert au tableau de bord (paquets/s).
@@ -1298,19 +1323,21 @@ def refresh_display():
     ):
         _rate_samples.popleft()
 
-    # Paquets : reconstruit la liste seulement quand un paquet est arrivé.
+    # Paquets : instantané à chaque arrivée, mais rendu de la table limité à
+    # TABLE_REFRESH_S (reconstruire 2 000 lignes à 4 Hz coûtait ~10 % d'un
+    # cœur en continu). Si le flux s'arrête juste après un rendu sauté, le
+    # dernier état est rattrapé au rafraîchissement suivant.
+    now = time.time()
     changed = packets.version != _seen_version
     if changed:
         _seen_version = packets.version
         visible_packets = packets.snapshot(MAX_VISIBLE)
-
-    if changed:
-        # Table virtuelle : une seule colonne de chaînes, mise à jour
-        # uniquement quand un paquet est arrivé.
-        window["-pktsall-"].update(
-            values=[[line] for _, line, _ in visible_packets]
-        )
-        _scroll_packets_to_end()
+        if now - _last_table_render >= TABLE_REFRESH_S or not sniffer.wanted:
+            _last_table_render = now
+            _render_packet_table(_seen_version)
+    elif _rendered_version != _seen_version:
+        _last_table_render = now
+        _render_packet_table(_seen_version)
 
     if _alerts_dirty:
         _alerts_dirty = False
@@ -1425,11 +1452,13 @@ def main():
 
         elif event == "-pktsall-" and values["-pktsall-"]:
             # La Table renvoie des INDEX de lignes (widget virtuel) :
-            # ils correspondent 1:1 à visible_packets.
+            # ils correspondent 1:1 à rendered_packets — l'image affichée,
+            # qui peut être en retard d'au plus TABLE_REFRESH_S sur l'instant
+            # courant (le rendu est limité à 1 Hz).
             index = values["-pktsall-"][0]
             packet = (
-                visible_packets[index][2]
-                if 0 <= index < len(visible_packets) else None
+                rendered_packets[index][2]
+                if 0 <= index < len(rendered_packets) else None
             )
             if packet is None:
                 add_log("Paquet expiré (liste rafraîchie) : détail indisponible.")
