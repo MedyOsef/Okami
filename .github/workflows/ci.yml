@@ -36,3 +36,28 @@ jobs:
 
       - name: pytest (tests unitaires sans fenêtre)
         run: python -m pytest
+
+  core-rust:
+    name: Rust (fmt + clippy + tests)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: core-rs
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Formatage
+        run: cargo fmt --check
+
+      - name: Clippy (toutes features, avertissements bloquants)
+        run: cargo clippy --all-targets --all-features -- -D warnings
+
+      - name: Tests (lecteur pcap/pcapng + règles)
+        run: cargo test
+
+      - name: Tests avec la capture live compilée
+        run: cargo test --features live

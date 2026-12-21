@@ -3,6 +3,7 @@
 //! ```text
 //! okami-core --pcap capture.pcapng --jsonl
 //! okami-core --pcap capture.pcap --local 192.168.1.10 --syn-threshold 30
+//! okami-core --iface "Ethernet" --bpf "tcp port 80" --jsonl
 //! ```
 //!
 //! Sortie par défaut : une ligne lisible par alerte + un résumé.
@@ -17,20 +18,25 @@ use std::path::PathBuf;
 use okami_core::{run_reader, Core, PcapReader, RuleConfig};
 
 const HELP: &str = "\
-okami-core — cœur de capture/détection d'Ōkami (fondations)
+okami-core — cœur de capture/détection d'Ōkami
 
 USAGE
   okami-core --pcap <fichier> [options]
+  okami-core --iface <nom> [options]    (feature `live`)
+  okami-core --list-ifaces              (feature `live`)
   okami-core --help | --version
 
 SOURCE
   --pcap <fichier>        Capture .pcap ou .pcapng à analyser
-  --iface <nom>           Capture live (pas encore branchée — phase 2)
+  --iface <nom>           Capture live (Npcap sous Windows, libpcap sous Unix)
+  --list-ifaces           Liste les interfaces capturables
+  --promisc               Mode promiscuous en live (désactivé par défaut)
+  --count <n>             Arrêt de la capture live après n paquets
+  --bpf <filtre>          Filtre BPF (ex. \"tcp port 80\", live uniquement)
 
 OPTIONS
   --jsonl                 Sortie NDJSON (une alerte par ligne + résumé)
   --local <ip>            Adresse locale à ne jamais signaler (répétable)
-  --bpf <filtre>          Filtre BPF (live uniquement, conservé pour plus tard)
 
 SEUILS (défauts = okami.conf [Rules])
   --window <s>            Fenêtre glissante des scans (20)
@@ -61,6 +67,9 @@ fn run() -> Result<(), String> {
     let mut iface: Option<String> = None;
     let mut bpf = String::new();
     let mut jsonl = false;
+    let mut list_ifaces = false;
+    let mut promisc = false;
+    let mut count: Option<u64> = None;
     let mut local: HashSet<IpAddr> = HashSet::new();
     let mut cfg = RuleConfig::default();
 
@@ -78,6 +87,18 @@ fn run() -> Result<(), String> {
             "--iface" => iface = Some(next_value(&mut args, "--iface")?),
             "--bpf" => bpf = next_value(&mut args, "--bpf")?,
             "--jsonl" => jsonl = true,
+            "--list-ifaces" => list_ifaces = true,
+            "--promisc" => promisc = true,
+            "--count" => {
+                let value = next_value(&mut args, "--count")?;
+                let n: u64 = value
+                    .parse()
+                    .map_err(|_| format!("--count : entier invalide « {value} »"))?;
+                if n == 0 {
+                    return Err("--count doit être >= 1".to_string());
+                }
+                count = Some(n);
+            }
             "--local" => {
                 let value = next_value(&mut args, "--local")?;
                 let ip: IpAddr = value
@@ -113,22 +134,20 @@ fn run() -> Result<(), String> {
 
     cfg.validate()?;
 
+    if list_ifaces {
+        return print_interfaces();
+    }
     if iface.is_some() && pcap.is_some() {
         return Err("choisissez une seule source : --pcap ou --iface".to_string());
     }
     if let Some(name) = iface {
-        return Err(format!(
-            "capture live pas encore branchée dans ces fondations (interface « {name} », filtre « {bpf} »).\n\
-             Le parseur et les détecteurs Rust sont prêts ; la phase 2 ajoute le backend \
-             Npcap/libpcap (feature `live`) et branche ses trames sur `Engine::process`.\n\
-             En attendant, analysez un fichier : okami-core --pcap <fichier>"
-        ));
+        return run_live(&name, &bpf, cfg, local, jsonl, promisc, count);
     }
     let pcap = match pcap {
         Some(path) => path,
         None => {
             print!("{HELP}");
-            return Err("aucune source : précisez --pcap <fichier>".to_string());
+            return Err("aucune source : précisez --pcap <fichier> ou --iface <nom>".to_string());
         }
     };
 
@@ -160,6 +179,128 @@ fn run() -> Result<(), String> {
         println!("\n{}", core.stats.to_human());
     }
     Ok(())
+}
+
+fn print_interfaces() -> Result<(), String> {
+    #[cfg(feature = "live")]
+    {
+        let interfaces = okami_core::live::list_interfaces().map_err(|err| err.to_string())?;
+        for iface in interfaces {
+            if iface.description.is_empty() {
+                println!("{}", iface.name);
+            } else {
+                println!("{}\t{}", iface.name, iface.description);
+            }
+        }
+        Ok(())
+    }
+    #[cfg(not(feature = "live"))]
+    Err(
+        "liste des interfaces indisponible : recompilez avec `cargo build --features live`"
+            .to_string(),
+    )
+}
+
+#[cfg(feature = "live")]
+fn run_live(
+    iface: &str,
+    bpf: &str,
+    cfg: RuleConfig,
+    local: HashSet<IpAddr>,
+    jsonl: bool,
+    promisc: bool,
+    max_packets: Option<u64>,
+) -> Result<(), String> {
+    use okami_core::live::{
+        install_stop_handler, reset_stop, stop_requested, LiveCapture, LiveOptions,
+    };
+    use std::io::Write as _;
+
+    reset_stop();
+    install_stop_handler();
+    let options = LiveOptions {
+        promiscuous: promisc,
+        ..LiveOptions::default()
+    };
+    let mut capture =
+        LiveCapture::open(iface, bpf, &options).map_err(|err| format!("{iface} : {err}"))?;
+    let mut core = Core::new(cfg, local);
+    let stdout = std::io::stdout();
+    let mut out = stdout.lock();
+    eprintln!("okami-core : capture sur {iface} (Ctrl+C pour arrêter)");
+
+    let mut batch = Vec::new();
+    let mut seen: u64 = 0;
+    while !stop_requested() {
+        batch.clear();
+        let n = capture
+            .read_batch(options.batch_size, &mut batch)
+            .map_err(|err| format!("{iface} : {err}"))?;
+        if n == 0 {
+            continue;
+        }
+        for record in &batch {
+            let alerts = core.process_record(record);
+            for alert in &alerts {
+                if jsonl {
+                    let _ = writeln!(out, "{}", alert.to_json());
+                } else {
+                    let _ = writeln!(
+                        out,
+                        "{}  {}",
+                        okami_core::util::format_utc(alert.ts),
+                        alert.message
+                    );
+                }
+            }
+            if !alerts.is_empty() {
+                let _ = out.flush();
+            }
+            seen += 1;
+            if max_packets.is_some_and(|limit| seen >= limit) {
+                break;
+            }
+        }
+        if max_packets.is_some_and(|limit| seen >= limit) {
+            break;
+        }
+    }
+
+    core.finish();
+    if let Some(counters) = capture.counters() {
+        core.stats.live_received = Some(counters.received);
+        core.stats.live_dropped = Some(counters.dropped);
+        if counters.dropped > 0 {
+            eprintln!(
+                "okami-core : {} paquets perdus par le pilote",
+                counters.dropped
+            );
+        }
+    }
+    if jsonl {
+        let _ = writeln!(out, "{}", core.stats.to_json());
+    } else {
+        let _ = writeln!(out, "\n{}", core.stats.to_human());
+    }
+    let _ = out.flush();
+    Ok(())
+}
+
+#[cfg(not(feature = "live"))]
+fn run_live(
+    iface: &str,
+    bpf: &str,
+    _cfg: RuleConfig,
+    _local: HashSet<IpAddr>,
+    _jsonl: bool,
+    _promisc: bool,
+    _max_packets: Option<u64>,
+) -> Result<(), String> {
+    Err(format!(
+        "capture live pas encore branchée dans ce binaire (interface « {iface} », filtre « {bpf} »).\n\
+         Recompilez avec la feature `live` : cargo build --release --features live\n\
+         (Npcap sous Windows, libpcap sous Linux/macOS)."
+    ))
 }
 
 fn next_value(args: &mut impl Iterator<Item = String>, flag: &str) -> Result<String, String> {

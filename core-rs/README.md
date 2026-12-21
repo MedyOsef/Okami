@@ -5,18 +5,21 @@ détection, sans dépendance externe. Il sert de banc d'essai pour sortir le
 traitement du trafic du runtime Python, sans toucher à l'interface ni au
 modèle IA, qui restent côté Python.
 
-**État : fondations (phase 1).** Le crate lit `.pcap` et `.pcapng`, applique
-les mêmes règles que `okami/detection/`, et produit des alertes en texte ou
-en JSONL. La capture live n'est pas branchée : `--iface` répond explicitement
-que la phase 2 n'est pas faite.
+**État : fondations + capture live (phases 1 et 2).** Le crate lit `.pcap`
+et `.pcapng`, applique les mêmes règles que `okami/detection/`, et produit
+des alertes en texte ou en JSONL. Avec la feature `live`, il capture aussi
+directement sur une interface (Npcap sous Windows, libpcap sous Unix),
+chargés dynamiquement : toujours aucun crate externe.
 
 ## Construire et tester
 
 ```powershell
 cd core-rs
-cargo build --release
+cargo build --release                        # analyse de fichiers uniquement
+cargo build --release --features live        # + capture live
 cargo test
-cargo clippy --all-targets -- -D warnings
+cargo test --features live
+cargo clippy --all-targets --all-features -- -D warnings
 cargo fmt --check
 ```
 
@@ -35,7 +38,23 @@ cargo +stable-x86_64-pc-windows-gnu test
 okami-core --pcap capture.pcapng
 okami-core --pcap capture.pcap --jsonl
 okami-core --pcap capture.pcap --local 192.168.1.10 --syn-threshold 30
+
+# Capture live (binaire construit avec --features live)
+okami-core --list-ifaces
+okami-core --iface "Ethernet" --bpf "tcp port 80" --jsonl
+okami-core --iface '\Device\NPF_Loopback' --count 100
 ```
+
+Sous Windows, le chargeur essaie d'abord `System32\Npcap\wpcap.dll` (mode
+natif de Npcap), puis `wpcap.dll` (mode compatible WinPcap). Le motif :
+quand Npcap n'est pas en mode compatible, le `wpcap.dll` de System32 peut
+être un vieux WinPcap qui ne voit plus les adaptateurs. Sous Unix, le
+chargeur essaie `libpcap.so.1`, `libpcap.so` puis `libpcap.dylib`.
+
+En live, `Ctrl+C` (ou SIGINT/SIGTERM) termine la capture et imprime le
+résumé ; `--count N` s'arrête après N paquets (utile pour une démo ou un
+test). Le résumé ajoute les compteurs du pilote : `"received":N` (paquets
+remis par Npcap/libpcap) et `"dropped":N` (perdus faute de lecture à temps).
 
 Sortie par défaut : une ligne par alerte, puis un résumé.
 
@@ -78,7 +97,11 @@ français de la version Python.
 | Option | Effet |
 |---|---|
 | `--pcap <fichier>` | Capture `.pcap` ou `.pcapng` |
-| `--iface <nom>` | Capture live — refusée en phase 1 |
+| `--iface <nom>` | Capture live (feature `live`) |
+| `--list-ifaces` | Liste les interfaces capturables (feature `live`) |
+| `--promisc` | Mode promiscuous en live (désactivé par défaut) |
+| `--count <n>` | Arrêt de la capture live après n paquets |
+| `--bpf <filtre>` | Filtre BPF de la capture live |
 | `--jsonl` | Sortie NDJSON |
 | `--local <ip>` | Source à ne jamais signaler (répétable) |
 | `--window <s>` | Fenêtre glissante des scans (20) |
@@ -86,7 +109,6 @@ français de la version Python.
 | `--ack-threshold <n>` | ACK pour « hors connexion » (10) |
 | `--syn-flood-rate <n>` | SYN/s pour une rafale (100) |
 | `--grace <s>` | Grâce ACK après démarrage (30) |
-| `--bpf <filtre>` | Réservé à la capture live |
 
 Les autres seuils (`fin`, `null`, `xmas`, `udp`, `icmp`, `arp`, `port0`,
 `udp_flood`, `icmp_flood`, purge) ont les valeurs par défaut du `RuleSet`
@@ -100,6 +122,7 @@ src/
 ├── main.rs         CLI (arguments, sortie texte/JSONL)
 ├── packet.rs       dissection Ethernet / VLAN / IPv4 / IPv6 / TCP / UDP / ICMP / ARP
 ├── pcapfile.rs     lecteurs .pcap et .pcapng en streaming
+├── live.rs         capture live Npcap/libpcap chargée dynamiquement (feature `live`)
 ├── config.rs       seuils (miroir de okami.conf [Rules])
 ├── stats.rs        compteurs et résumé
 ├── flows.rs        table de flux bidirectionnelle bornée
@@ -144,7 +167,12 @@ paquet ne dépend plus de la taille de la fenêtre.
 
 ## Limites connues
 
-- **Pas de capture live.** `--iface` et `--bpf` sont réservés à la phase 2.
+- **Capture live derrière une feature.** Sans `--features live`, `--iface`
+  et `--list-ifaces` le disent et indiquent comment recompiler.
+- **Live testé sur Windows/Npcap** (énumération, filtre BPF, capture loopback
+  avec détection UDP et résumé `received`/`dropped`). Le chemin Unix
+  (`dlopen` de libpcap) compile pour `x86_64-unknown-linux-gnu` mais n'a pas
+  été exécuté sur une machine Linux/macOS dans cette passe.
 - **Pas de lecture d'`okami.conf`.** Les seuils non exposés en CLI gardent
   les valeurs par défaut.
 - **Extensions IPv6 non parcourues.** Les en-têtes d'extension (Hop-by-Hop,
@@ -166,16 +194,21 @@ paquet ne dépend plus de la taille de la fenêtre.
 - [x] Les treize règles Python, mêmes seuils et mêmes messages
 - [x] Exclusion des sources locales et délai de grâce ACK
 - [x] Compteurs de fenêtre O(1) amorti, table de flux bornée
-- [x] CLI texte et JSONL, 35 tests, `clippy -D warnings`
+- [x] CLI texte et JSONL, tests, `clippy -D warnings`
 
 ### Phase 2 — capture live
 
-- [ ] Backend Npcap (Windows) et libpcap (Linux/macOS), derrière une feature
-      `live` pour que le crate reste sans dépendance par défaut
-- [ ] Énumération des interfaces et filtre BPF
-- [ ] Lecture en anneau avec lots, arrêt propre (Ctrl+C, signal)
-- [ ] Compteurs de perte (paquets vus par le pilote / traités)
-- [ ] Mêmes seuils que la phase 1, validés sur trafic réel
+- [x] Backend Npcap (Windows) et libpcap (Unix) en chargement dynamique,
+      derrière la feature `live` (aucune dépendance de build ni crate)
+- [x] Énumération des interfaces (`--list-ifaces`) et filtre BPF
+- [x] Lecture par lots (`pcap_dispatch`, 64 paquets, timeout 200 ms) sur
+      le tampon noyau du pilote
+- [x] Arrêt propre (Ctrl+C, SIGINT/SIGTERM, `--count`) et compteurs de
+      perte (`received` / `dropped`) dans le résumé
+- [x] Validé sur loopback Npcap : 17 interfaces listées, filtre BPF,
+      scan UDP détecté en JSONL
+- [ ] Validation sur une carte physique et comparaison d'alertes avec la
+      capture Scapy (même trafic, mêmes fenêtres)
 
 ### Phase 3 — intégration à Ōkami
 
@@ -189,8 +222,9 @@ paquet ne dépend plus de la taille de la fenêtre.
 
 ### Phase 4 — distribution
 
+- [x] CI matrice (tests, `clippy`, `fmt`) sur Ubuntu pour le crate
 - [ ] Roue Python (`maturin`) et binaires précompilés Windows/Linux
-- [ ] CI matrice (tests, `clippy`, `fmt`) et mesure de non-régression
+- [ ] Mesure de non-régression automatisée
 - [ ] Documentation de déploiement sans toolchain Rust
 
 ## Licence

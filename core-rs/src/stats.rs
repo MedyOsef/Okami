@@ -18,6 +18,9 @@ pub struct Stats {
     /// Horodatage du premier et du dernier paquet (temps du fichier PCAP).
     pub started: f64,
     pub finished: f64,
+    /// Compteurs du pilote en capture live (`None` pour un fichier PCAP).
+    pub live_received: Option<u64>,
+    pub live_dropped: Option<u64>,
 }
 
 impl Stats {
@@ -73,12 +76,12 @@ impl Stats {
     }
 
     pub fn to_json(&self) -> String {
-        format!(
+        let mut out = format!(
             concat!(
                 "{{\"type\":\"summary\",\"packets\":{},\"bytes\":{},\"alerts\":{},",
                 "\"malformed\":{},\"seconds\":{:.3},\"pps\":{:.1},",
                 "\"tcp\":{},\"udp\":{},\"icmp\":{},\"arp\":{},\"other\":{},",
-                "\"ipv4\":{},\"ipv6\":{}}}"
+                "\"ipv4\":{},\"ipv6\":{}"
             ),
             self.packets,
             self.bytes,
@@ -93,11 +96,19 @@ impl Stats {
             self.other,
             self.ipv4,
             self.ipv6,
-        )
+        );
+        if let Some(received) = self.live_received {
+            out.push_str(&format!(",\"received\":{received}"));
+        }
+        if let Some(dropped) = self.live_dropped {
+            out.push_str(&format!(",\"dropped\":{dropped}"));
+        }
+        out.push('}');
+        out
     }
 
     pub fn to_human(&self) -> String {
-        format!(
+        let mut out = format!(
             "{} paquets ({} octets) en {:.2} s — {:.0} p/s\n\
              TCP {} · UDP {} · ICMP {} · ARP {} · autres {}\n\
              IPv4 {} · IPv6 {} · malformés {} · alertes {}",
@@ -114,7 +125,13 @@ impl Stats {
             self.ipv6,
             self.malformed,
             self.alerts,
-        )
+        );
+        if let (Some(received), Some(dropped)) = (self.live_received, self.live_dropped) {
+            out.push_str(&format!(
+                "\nPilote : {received} paquets remis, {dropped} perdus"
+            ));
+        }
+        out
     }
 }
 
@@ -135,6 +152,19 @@ mod tests {
         assert_eq!(stats.packets, 2);
         assert_eq!(stats.seconds(), 2.0);
         assert_eq!(stats.pps(), 1.0);
-        assert!(stats.to_json().contains("\"packets\":2"));
+        let json = stats.to_json();
+        assert!(json.contains("\"packets\":2"));
+        assert!(json.ends_with("\"ipv6\":0}"));
+    }
+
+    #[test]
+    fn resume_live_ajoute_les_compteurs_du_pilote() {
+        let mut stats = Stats::new();
+        stats.live_received = Some(12);
+        stats.live_dropped = Some(1);
+        assert!(stats
+            .to_json()
+            .ends_with("\"ipv6\":0,\"received\":12,\"dropped\":1}"));
+        assert!(stats.to_human().contains("12 paquets remis, 1 perdus"));
     }
 }

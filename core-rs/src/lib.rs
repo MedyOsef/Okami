@@ -29,6 +29,9 @@ pub mod pcapfile;
 pub mod stats;
 pub mod util;
 
+#[cfg(feature = "live")]
+pub mod live;
+
 #[cfg(test)]
 mod testutil;
 

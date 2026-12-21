@@ -9,6 +9,12 @@ publish = false
 
 [dependencies]
 
+[features]
+default = []
+# Capture live via Npcap (Windows) ou libpcap (Unix), chargés dynamiquement :
+# aucun crate externe, aucune bibliothèque requise à l'édition de liens.
+live = []
+
 [profile.release]
 lto = true
 codegen-units = 1

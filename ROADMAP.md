@@ -348,7 +348,7 @@ interface, IA et base en Python. Pas de réécriture complète.
   rafales → désynchronisation), mêmes seuils par défaut, mêmes messages,
   exclusion des sources locales et grâce ACK de 30 s.
 - ✅ CLI `--pcap`, `--jsonl`, `--local`, surcharges de seuils ; `--iface`
-  refuse explicitement (phase 2).
+  et `--list-ifaces` sont ajoutés avec la feature `live` (phase 2).
 - ✅ 35 tests (unitaires, captures pcap/pcapng, CLI de bout en bout),
   `cargo fmt`, `clippy -D warnings`, build release.
 - ✅ **Mesure** : 1 000 000 de paquets (70 Mo, capture synthétique d'une
@@ -357,15 +357,25 @@ interface, IA et base en Python. Pas de réécriture complète.
   O(n²) par source dans le compteur de scans (présent côté Python) :
   corrigé en compteurs O(1) amorti, avec files horodatées pour l'expiration.
 
-### Phase 2 — capture live
+### Phase 2 — capture live (21/12/2026, en grande partie faite)
 
-- [ ] Backend Npcap (Windows) / libpcap (Linux, macOS) derrière une feature
-      `live`, pour garder le crate sans dépendance par défaut.
-- [ ] Énumération des interfaces, filtre BPF, lecture par lots en anneau.
-- [ ] Arrêt propre (Ctrl+C, signaux) et compteurs de perte
-      (paquets vus par le pilote / traités par le moteur).
-- [ ] Validation des mêmes seuils sur trafic réel, sans régression
-      d'alertes par rapport à Scapy.
+- ✅ Backend Npcap (Windows) / libpcap (Unix) **chargé dynamiquement**
+  (`LoadLibraryExW`/`dlopen`) derrière la feature `live`, sans crate externe
+  ni dépendance de build. Sous Windows, chargement prioritaire de
+  `System32\Npcap\wpcap.dll` (mode natif), repli sur `wpcap.dll` (mode
+  compatible WinPcap) : l'inverse tombait sur un vieux WinPcap 4.1 qui ne
+  voyait aucun adaptateur.
+- ✅ Énumération des interfaces (`--list-ifaces`), filtre BPF compilé et
+  posé, mode promiscuous optionnel (`--promisc`).
+- ✅ Lecture par lots (`pcap_dispatch`, 64 paquets, timeout 200 ms) sur le
+  tampon noyau du pilote, sans busy-wait.
+- ✅ Arrêt propre (Ctrl+C / SIGINT/SIGTERM, `--count N`) et compteurs de
+  perte du pilote (`received`, `dropped`) ajoutés au résumé JSONL et texte.
+- ✅ Validé sur loopback Npcap : 17 interfaces listées, filtre BPF
+  `udp portrange`, scan UDP détecté et alerté en JSONL ; chemin Unix
+  (`libpcap`) compilé pour `x86_64-unknown-linux-gnu` (pas exécuté ici).
+- [ ] Validation sur une carte physique et comparaison d'alertes avec la
+  capture Scapy sur le même trafic.
 
 ### Phase 3 — intégration à Ōkami
 
@@ -378,8 +388,10 @@ interface, IA et base en Python. Pas de réécriture complète.
 
 ### Phase 4 — distribution
 
+- ✅ CI matrice Rust (Ubuntu : `fmt`, `clippy` toutes features, tests par
+  défaut et avec `live`) ajoutée à `.github/workflows/ci.yml`.
 - [ ] Roue Python via `maturin`, binaires précompilés Windows/Linux.
-- [ ] CI matrice (tests, `clippy`, `fmt`) et mesure de non-régression.
+- [ ] Mesure de non-régression automatisée.
 - [ ] Déploiement documenté sans toolchain Rust.
 
 Le détail de l'architecture, du schéma JSONL et des limites se trouve dans

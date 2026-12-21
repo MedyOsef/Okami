@@ -67,11 +67,12 @@ l'interface et, si vous le souhaitez, sur Discord.
   d'état (flux IA, saturation mémoire), menu **Outils** (tableau de
   bord, top des suspects, rejeu PCAP, exports CSV/JSON, rapport
   quotidien).
-- **Cœur Rust (fondations)** : le crate `core-rs/` relit `.pcap` et
-  `.pcapng`, applique les treize règles hors de Python et sort en texte
-  ou JSONL, sans dépendance externe. Mesuré à 1 M de paquets en 0,85 s
-  sur une capture synthétique ; la capture live et le pont Python
-  restent en phase 2/3 — voir [`core-rs/README.md`](core-rs/README.md).
+- **Cœur Rust (fondations + capture live)** : le crate `core-rs/` relit
+  `.pcap` et `.pcapng`, applique les treize règles hors de Python et sort
+  en texte ou JSONL, sans dépendance externe ; avec la feature `live`, il
+  capture aussi sur une interface via Npcap/libpcap chargés dynamiquement.
+  Mesuré à 1 M de paquets en 0,85 s sur une capture synthétique ; le pont
+  Python reste en phase 3 — voir [`core-rs/README.md`](core-rs/README.md).
 
 ## Installation
 

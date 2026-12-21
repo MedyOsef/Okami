@@ -68,11 +68,32 @@ fn cli_local_exclut_la_source() {
 }
 
 #[test]
+#[cfg(not(feature = "live"))]
 fn cli_live_refuse_explicitement() {
     let output = run(&["--iface", "Ethernet"]);
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("pas encore branchée"), "stderr : {stderr}");
+}
+
+#[test]
+fn cli_count_zero_refuse() {
+    let output = run(&["--iface", "Ethernet", "--count", "0"]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("--count doit être >= 1"),
+        "stderr : {stderr}"
+    );
+}
+
+#[test]
+#[cfg(not(feature = "live"))]
+fn cli_list_ifaces_sans_feature() {
+    let output = run(&["--list-ifaces"]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("--features live"), "stderr : {stderr}");
 }
 
 #[test]
