@@ -1,0 +1,22 @@
+[package]
+name = "okami-core"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.74"
+description = "Cœur de capture et de détection d'Ōkami — fondations sans dépendance externe"
+license = "MIT"
+publish = false
+
+[dependencies]
+
+[profile.release]
+lto = true
+codegen-units = 1
+
+[lib]
+name = "okami_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "okami-core"
+path = "src/main.rs"

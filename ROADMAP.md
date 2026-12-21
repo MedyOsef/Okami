@@ -318,3 +318,69 @@ README)~~ ✅. **Aucune dette restante.**
 enregistré par l'utilisateur). Le reste du lot 3 (évaluation KDDTest+,
 courbe PR, `training/train.py`) et le mode bannissement actif encadré
 (lot 6) sont terminés.
+
+---
+
+## 4. Cœur Rust — fondations et suites
+
+### Pourquoi Rust, pas Qt
+
+La question de départ était « Qt ou Rust pour la performance ? ». Mesure
+faite : le pipeline Python coûte ~430 µs/paquet (~2 300 p/s), dont 63 µs de
+résumé, 101 µs de détecteurs et 30 µs pour `ml.observe` ; `ml.infer` est
+négligeable. Le toolkit graphique n'est pas le goulot — Qt n'aurait amélioré
+que l'UX, pas le débit. La table de paquets, elle, coûtait 92-137 ms par
+reconstruction ; c'est un problème de rendu, réglé côté FreeSimpleGUI (2 000
+lignes, 1 Hz, ~7,5 % d'un cœur).
+
+Rust est donc retenu comme **cœur hybride** : capture et détection en natif,
+interface, IA et base en Python. Pas de réécriture complète.
+
+### Phase 1 — faite (21/12/2026)
+
+- ✅ Crate `core-rs/` (`okami-core`), **zéro dépendance externe**,
+  compilable et testable hors ligne ; licence MIT.
+- ✅ Lecteurs `.pcap` et `.pcapng` en streaming : magic little/big-endian,
+  résolution micro/nanoseconde, `if_tsresol`, blocs SHB/IDB/EPB/SPB.
+- ✅ Dissection Ethernet, VLAN/QinQ, IPv4, IPv6, TCP, UDP, ICMP, ARP ;
+  captures tronquées comptées sans panique.
+- ✅ Les treize règles Python dans le même ordre (scan → reconnaissance →
+  rafales → désynchronisation), mêmes seuils par défaut, mêmes messages,
+  exclusion des sources locales et grâce ACK de 30 s.
+- ✅ CLI `--pcap`, `--jsonl`, `--local`, surcharges de seuils ; `--iface`
+  refuse explicitement (phase 2).
+- ✅ 35 tests (unitaires, captures pcap/pcapng, CLI de bout en bout),
+  `cargo fmt`, `clippy -D warnings`, build release.
+- ✅ **Mesure** : 1 000 000 de paquets (70 Mo, capture synthétique d'une
+  même source) traités en **0,85 s**, soit ~1,2 M paquets/s, contre
+  ~2 300 p/s pour le pipeline Python mesuré. Le cas a aussi révélé un
+  O(n²) par source dans le compteur de scans (présent côté Python) :
+  corrigé en compteurs O(1) amorti, avec files horodatées pour l'expiration.
+
+### Phase 2 — capture live
+
+- [ ] Backend Npcap (Windows) / libpcap (Linux, macOS) derrière une feature
+      `live`, pour garder le crate sans dépendance par défaut.
+- [ ] Énumération des interfaces, filtre BPF, lecture par lots en anneau.
+- [ ] Arrêt propre (Ctrl+C, signaux) et compteurs de perte
+      (paquets vus par le pilote / traités par le moteur).
+- [ ] Validation des mêmes seuils sur trafic réel, sans régression
+      d'alertes par rapport à Scapy.
+
+### Phase 3 — intégration à Ōkami
+
+- [ ] Lecture d'`okami.conf` section `[Rules]`, partagée avec Python.
+- [ ] Pont PyO3 (module `okami_core`) **ou** sous-processus JSONL, selon
+      le coût d'empaquetage ; repli Python si le module natif manque.
+- [ ] Table de flux exposée pour les 15 caractéristiques NSL-KDD.
+- [ ] Comparaison Python/Rust sur un corpus de captures (mêmes alertes,
+      mêmes horodatages), puis bascule de l'interface.
+
+### Phase 4 — distribution
+
+- [ ] Roue Python via `maturin`, binaires précompilés Windows/Linux.
+- [ ] CI matrice (tests, `clippy`, `fmt`) et mesure de non-régression.
+- [ ] Déploiement documenté sans toolchain Rust.
+
+Le détail de l'architecture, du schéma JSONL et des limites se trouve dans
+[`core-rs/README.md`](core-rs/README.md).

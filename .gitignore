@@ -23,3 +23,6 @@ dist/
 okami.conf
 okami.conf.local
 .env
+
+# Cœur Rust : artefacts de compilation
+core-rs/target/

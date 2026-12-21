@@ -67,6 +67,11 @@ l'interface et, si vous le souhaitez, sur Discord.
   d'état (flux IA, saturation mémoire), menu **Outils** (tableau de
   bord, top des suspects, rejeu PCAP, exports CSV/JSON, rapport
   quotidien).
+- **Cœur Rust (fondations)** : le crate `core-rs/` relit `.pcap` et
+  `.pcapng`, applique les treize règles hors de Python et sort en texte
+  ou JSONL, sans dépendance externe. Mesuré à 1 M de paquets en 0,85 s
+  sur une capture synthétique ; la capture live et le pont Python
+  restent en phase 2/3 — voir [`core-rs/README.md`](core-rs/README.md).
 
 ## Installation
 
@@ -209,6 +214,7 @@ training/                réentraînement reproductible (remplace le notebook)
 ├── nslkdd.py            colonnes NSL-KDD, encodage partagé par les scripts
 └── train.py             entraînement + évaluation + docs/pr_curve.png
 nsl-kdd/                 notebook d'entraînement versionné (jeu de données hors git)
+core-rs/                 cœur Rust : lecture pcap/pcapng, détection, CLI
 ```
 
 La règle d'or : **la thread de capture ne touche jamais Tk**. Elle dépose ses
