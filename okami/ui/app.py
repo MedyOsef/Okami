@@ -28,7 +28,6 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from PIL import Image
 from scapy.arch import get_if_list
 from scapy.layers.inet import ICMP, TCP, UDP
-from scapy.utils import PcapReader
 
 from .. import config, ml
 from ..alerting import channels as notify
@@ -39,7 +38,7 @@ from ..core import (
     PacketStore,
     PcapRotator,
     Sniffer,
-    replay_packets,
+    replay_file,
     write_capture,
 )
 from ..detection import (
@@ -1015,13 +1014,16 @@ def _replay_worker(path, local_snapshot):
     Les alertes sont aussi auditées dans l'historique SQLite, comme celles
     de la capture en direct. Le thread de capture ne doit pas tourner en
     parallèle : l'état IA (flux) est partagé et non réentrant.
+
+    Le cœur Rust est utilisé s'il est compilé et que l'IA n'est pas active
+    (sinon, ou en cas d'échec du binaire, repli sur le moteur Python).
     """
     try:
-        with PcapReader(path) as reader:
-            report = replay_packets(
-                reader, rules=RULES, local_srcs=local_snapshot,
-                use_ml=ml.enabled,
-            )
+        conf_path = config.CONFIG_FILE if config.CONFIG_FILE.exists() else None
+        report, engine = replay_file(
+            path, rules=RULES, local_srcs=local_snapshot,
+            use_ml=ml.enabled, conf_path=conf_path,
+        )
     except Exception as exc:
         ui_queue.put(
             ("log", f"Rejeu PCAP impossible ({path}) : {exc}")
@@ -1036,8 +1038,9 @@ def _replay_worker(path, local_snapshot):
         f" (score {report.top_sources[0][1]})"
         if report.top_sources else ""
     )
+    moteur = "cœur Rust" if engine == "rust" else "Python"
     add_log(
-        f"Rejeu PCAP terminé : {path} — {report.packets} paquets, "
+        f"Rejeu PCAP terminé ({moteur}) : {path} — {report.packets} paquets, "
         f"{len(report.alerts)} alerte(s){top}."
     )
 

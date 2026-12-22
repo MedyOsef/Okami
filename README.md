@@ -73,11 +73,14 @@ l'interface et, si vous le souhaitez, sur Discord.
   dépendance externe ; avec la feature `live`, il capture aussi sur une
   interface via Npcap/libpcap chargés dynamiquement. Le pont
   `okami/core/rust_core.py` pilote le binaire en sous-processus JSONL (repli
-  sur le moteur Python s'il manque) ; `replay_pcap.py` l'utilise en mode
-  automatique (`--engine auto|python|rust`) et `compare_cores.py` vérifie la
-  concordance des deux moteurs sur une même capture (les treize règles
-  concordent sur corpus synthétique). Mesuré à 1 M de paquets en 0,85 s sur
-  une capture synthétique — voir [`core-rs/README.md`](core-rs/README.md).
+  sur le moteur Python s'il manque), en rejeu comme en live en streaming
+  (`LiveSession`/`stream_live` : alertes au fil de l'eau et arrêt propre) ;
+  `replay_pcap.py` l'utilise en mode automatique (`--engine auto|python|rust`),
+  le rejeu de l'interface graphique bascule sur le cœur Rust dès qu'il est
+  compilé (sans IA active) et `compare_cores.py` vérifie la concordance des
+  deux moteurs sur une même capture (les treize règles concordent sur corpus
+  synthétique). Mesuré à 1 M de paquets en 0,85 s sur une capture synthétique
+  — voir [`core-rs/README.md`](core-rs/README.md).
 
 ## Installation
 

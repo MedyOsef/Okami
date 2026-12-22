@@ -12,8 +12,11 @@ alertes en texte ou en JSONL. Avec la feature `live`, il capture aussi
 directement sur une interface (Npcap sous Windows, libpcap sous Unix),
 chargés dynamiquement : toujours aucun crate externe. Côté Python,
 `okami/core/rust_core.py` pilote le binaire en sous-processus JSONL (avec
-repli sur `replay_packets` s'il manque) et `compare_cores.py` valide les
-deux moteurs sur une même capture.
+repli sur `replay_packets` s'il manque), en rejeu comme en live en streaming
+(`LiveSession`, `stream_live`, `list_interfaces`) ; le rejeu de l'interface
+graphique passe par `replay_file` (cœur Rust si compilé et sans IA active,
+sinon moteur Python) et `compare_cores.py` valide les deux moteurs sur une
+même capture.
 
 ## Construire et tester
 
@@ -197,7 +200,12 @@ paquet ne dépend plus de la taille de la fenêtre.
   native à compiler ni d'empaquetage par wheel, au prix d'un lancement de
   processus par fichier. `okami/core/rust_core.py` retrouve le binaire via
   `OKAMI_CORE_BIN`, `core-rs/target/{release,debug}/okami-core` ou le `PATH`,
-  et l'appelant garde `replay_packets` en repli s'il manque.
+  et l'appelant garde `replay_packets` en repli s'il manque. En live,
+  `LiveSession`/`stream_live` délivrent les alertes au fil de l'eau via un
+  callback (arrêt propre Ctrl+Break/SIGINT, forçage après 5 s).
+- **Live de l'interface graphique pas encore basculé** : le rejeu GUI
+  utilise le cœur Rust (`replay_file`), mais la capture live de l'app reste
+  sur Scapy (l'IA Python a besoin de la table de flux à chaque paquet).
 - **Table de flux non exposée** pour les 15 caractéristiques NSL-KDD : le
   pont transmet pour l'instant les alertes, pas les flux. L'IA reste sur le
   moteur Python.
@@ -243,13 +251,16 @@ paquet ne dépend plus de la taille de la fenêtre.
       sur `replay_packets` ; pas de PyO3 retenu
 - [ ] Table de flux exposée pour les caractéristiques NSL-KDD (l'IA reste
       sur le moteur Python)
-- [ ] Bascule de l'interface Python vers le cœur Rust, avec repli Python
-      si le binaire manque
+- [x] Pont live en streaming (`LiveSession`, `stream_live`,
+      `list_interfaces`) : alertes au fil de l'eau via callback, arrêt
+      propre, validé sur loopback Npcap par `tests/test_rust_core.py`
+- [x] Rejeu de l'interface graphique basculé sur `replay_file` (cœur Rust
+      si compilé et sans IA active, sinon repli Python)
+- [ ] Capture live de l'interface graphique basculée sur le cœur Rust
 - [x] Comparaison des alertes Python/Rust sur un corpus synthétique
       couvrant les 13 règles (`compare_cores.py`, `tests/test_rust_core.py`) :
       types, sources, destinations, horodatages et messages identiques
 - [ ] Validation croisée sur un corpus de captures réelles (même script)
-- [ ] Pont live en streaming (alertes au fil de la capture) vers l'UI
 
 ### Phase 4 — distribution
 

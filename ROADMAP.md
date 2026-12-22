@@ -393,10 +393,19 @@ interface, IA et base en Python. Pas de réécriture complète.
   règles et les sources locales (`compare_cores.py`, `tests/test_rust_core.py`) :
   types, sources, destinations, horodatages et messages identiques (les
   horodatages sont normalisés, Python en heure locale et Rust en UTC).
+- ✅ Pont live en streaming : `LiveSession` / `stream_live` /
+  `list_interfaces` dans `okami/core/rust_core.py` (alertes au fil de l'eau
+  via callback, arrêt propre Ctrl+Break/SIGINT avec forçage après 5 s),
+  validé sur loopback Npcap (scan UDP détecté, compteurs `received`/`dropped`
+  dans le résumé).
+- ✅ Rejeu de l'interface graphique basculé sur `replay_file` : cœur Rust si
+  compilé et si l'IA n'est pas active, sinon repli Python ; journal
+  « Rejeu PCAP terminé (cœur Rust|Python) ».
 - [ ] Table de flux exposée pour les 15 caractéristiques NSL-KDD (l'IA
   reste sur le moteur Python).
-- [ ] Validation croisée sur des captures réelles, puis bascule de
-  l'interface (rejeu et live en streaming) vers le cœur Rust.
+- [ ] Capture live de l'interface graphique basculée sur le cœur Rust
+  (Sniffer Scapy → pont live), en gardant l'IA Python.
+- [ ] Validation croisée sur des captures réelles.
 
 ### Phase 4 — distribution
 

@@ -11,6 +11,8 @@ import json
 import os
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -19,15 +21,19 @@ from scapy.utils import PcapReader
 
 from okami.core.replay import ReplayAlert, ReplayReport, replay_packets
 from okami.core.rust_core import (
+    LiveSession,
     RustAlert,
     RustCoreError,
     RustReport,
     compare_reports,
     find_core_binary,
+    list_interfaces,
     normalize_message,
     python_alert_kind,
+    replay_file,
     replay_pcap,
     run_pcap,
+    stream_live,
     to_replay_report,
 )
 from okami.detection.rules import RuleSet
@@ -36,6 +42,31 @@ ROOT = Path(__file__).resolve().parent.parent
 BINARY = find_core_binary()
 requires_rust = pytest.mark.skipif(
     BINARY is None, reason="binaire okami-core non compilé"
+)
+
+
+def _find_loopback() -> str | None:
+    """Interface loopback si le binaire est compilé avec la feature ``live``."""
+    if BINARY is None:
+        return None
+    try:
+        interfaces = list_interfaces(binary=BINARY)
+    except RustCoreError:
+        return None
+    for name, _description in interfaces:
+        low = name.lower()
+        if "loopback" in low:
+            return name
+    for name, _description in interfaces:
+        if name.lower() == "lo":
+            return name
+    return None
+
+
+LIVE_IFACE = _find_loopback()
+requires_live = pytest.mark.skipif(
+    LIVE_IFACE is None,
+    reason="capture live indisponible (feature live ou Npcap/libpcap)",
 )
 
 BASE = 1_700_000_000.0
@@ -187,6 +218,182 @@ def test_run_pcap_binaire_absent(tmp_path):
             tmp_path / "x.pcap",
             binary=tmp_path / "okami-core-qui-nexiste-pas",
         )
+    with pytest.raises(RustCoreError, match="introuvable"):
+        list_interfaces(binary=tmp_path / "okami-core-qui-nexiste-pas")
+    with pytest.raises(RustCoreError, match="introuvable"):
+        stream_live(
+            "lo", binary=tmp_path / "okami-core-qui-nexiste-pas",
+        )
+
+
+@requires_rust
+def test_replay_file_choisit_le_moteur_et_replie(tmp_path, monkeypatch):
+    monkeypatch.delenv("OKAMI_CONF", raising=False)
+    path = _write_corpus(tmp_path)
+    rules = RuleSet()
+
+    rust_report, rust_engine = replay_file(
+        path, rules=rules, local_srcs=[LOCAL], binary=BINARY,
+    )
+    assert rust_engine == "rust"
+    assert rust_report.packets == 1310
+
+    # Binaire absent : repli sur le moteur Python, mêmes alertes.
+    py_report, py_engine = replay_file(
+        path, rules=rules, local_srcs=[LOCAL],
+        binary=tmp_path / "okami-core-qui-nexiste-pas",
+    )
+    assert py_engine == "python"
+    assert compare_reports(py_report, run_pcap(
+        path, local_srcs=[LOCAL], binary=BINARY,
+    )) == []
+
+    # L'IA reste côté Python même quand le binaire est présent.
+    ml_report, ml_engine = replay_file(
+        path, rules=rules, local_srcs=[LOCAL], use_ml=True, binary=BINARY,
+    )
+    assert ml_engine == "python"
+    assert ml_report.packets == py_report.packets == rust_report.packets
+
+
+class _FakeProc:
+    """Faux sous-processus ``okami-core`` pour tester le protocole JSONL."""
+
+    def __init__(self, lines, stderr=(), returncode=0):
+        self.stdout = list(lines)
+        self.stderr = list(stderr)
+        self.returncode = returncode
+        self.pid = 4242
+        self.signals: list[object] = []
+        self.killed = False
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+    def poll(self):
+        return None if self.killed else self.returncode
+
+    def send_signal(self, sig):
+        self.signals.append(sig)
+
+    def terminate(self):
+        self.killed = True
+        self.returncode = -15
+
+    def kill(self):
+        self.killed = True
+        self.returncode = -9
+
+
+def _fake_session(monkeypatch, tmp_path, proc, **kwargs):
+    exe = tmp_path / "okami-core"
+    exe.write_text("", encoding="utf-8")
+    captured = {}
+
+    def fake_popen(args, **popen_kwargs):
+        captured["args"] = list(args)
+        captured["kwargs"] = popen_kwargs
+        return proc
+
+    monkeypatch.setattr("okami.core.rust_core.subprocess.Popen", fake_popen)
+    return LiveSession("127.0.0.1", binary=exe, **kwargs), captured
+
+
+def test_live_session_decode_les_alertes_en_streaming(monkeypatch, tmp_path):
+    proc = _FakeProc(
+        lines=[
+            '{"type":"alert","ts":1.5,"kind":"udp_scan","src":"203.0.113.1",'
+            '"dst":"10.0.0.2","message":"[ALERTE] Scan UDP"}\n',
+            '{"type":"alert","ts":2.0,"kind":"scan_syn","src":"203.0.113.9",'
+            '"dst":"10.0.0.2","message":"[ALERTE] Scan SYN"}\n',
+            '{"type":"summary","packets":7,"received":9,"dropped":1}\n',
+        ],
+        stderr=["okami-core : capture sur 127.0.0.1\n"],
+    )
+    session, captured = _fake_session(
+        monkeypatch, tmp_path, proc,
+        bpf="udp portrange 40000-40010", promisc=True, count=20,
+        local_srcs=["10.0.0.5"], conf_path="okami.conf",
+    )
+    seen: list[RustAlert] = []
+    report = session.wait(on_alert=seen.append)
+    assert [a.kind for a in seen] == ["udp_scan", "scan_syn"]
+    assert report.alerts == seen
+    assert report.packets == 7
+    assert report.summary["received"] == 9
+    args = captured["args"]
+    assert "--iface" in args and "--jsonl" in args
+    assert "--promisc" in args
+    assert args[args.index("--bpf") + 1] == "udp portrange 40000-40010"
+    assert args[args.index("--count") + 1] == "20"
+    assert args[args.index("--conf") + 1] == "okami.conf"
+    assert args[args.index("--local") + 1] == "10.0.0.5"
+
+
+def test_live_session_erreur_du_coeur_et_compteur_invalide(monkeypatch, tmp_path):
+    proc = _FakeProc(
+        lines=[], stderr=["erreur : interface inconnue\n"], returncode=1,
+    )
+    session, _ = _fake_session(monkeypatch, tmp_path, proc)
+    with pytest.raises(RustCoreError, match="interface inconnue"):
+        session.wait()
+
+    with pytest.raises(RustCoreError, match=">= 1"):
+        LiveSession(
+            "lo", count=0, binary=tmp_path / "okami-core",
+        )
+
+
+def test_live_session_ligne_illisible(monkeypatch, tmp_path):
+    proc = _FakeProc(
+        lines=["pas du json\n", '{"type":"summary","packets":0}\n'],
+    )
+    session, _ = _fake_session(monkeypatch, tmp_path, proc)
+    with pytest.raises(RustCoreError, match="illisible"):
+        session.wait()
+
+
+@requires_live
+def test_stream_live_loopback_detecte_un_scan_udp():
+    from scapy.all import send
+
+    assert LIVE_IFACE is not None
+    alerts: list[RustAlert] = []
+    stop = threading.Event()
+    result: dict[str, object] = {}
+
+    def worker() -> None:
+        try:
+            result["report"] = stream_live(
+                LIVE_IFACE, bpf="udp portrange 40000-40020",
+                on_alert=alerts.append, stop_event=stop, binary=BINARY,
+            )
+        except Exception as exc:  # remonté à l'assertion
+            result["error"] = exc
+
+    thread = threading.Thread(target=worker, daemon=True)
+    thread.start()
+    try:
+        time.sleep(0.8)
+        for i in range(12):
+            send(
+                IP(src="127.0.0.1", dst="127.0.0.1")
+                / UDP(sport=45000, dport=40000 + i),
+                verbose=False,
+            )
+        deadline = time.monotonic() + 4.0
+        while not alerts and time.monotonic() < deadline:
+            time.sleep(0.05)
+    finally:
+        stop.set()
+        thread.join(timeout=10)
+    assert "error" not in result, result.get("error")
+    assert alerts, "aucune alerte reçue du cœur Rust"
+    assert any(a.kind == "udp_scan" for a in alerts)
+    report = result.get("report")
+    assert isinstance(report, RustReport)
+    assert "received" in report.summary
+    assert "dropped" in report.summary
 
 
 @requires_rust
