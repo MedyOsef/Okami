@@ -12,12 +12,11 @@
 //!   reconnaissance), avec **les mêmes seuils et la même logique** que la
 //!   version Python ;
 //! - [`pcapfile`] : lecture des captures classiques `.pcap` et `.pcapng` ;
-//! - [`stats`] : compteurs et résumé de session.
-//!
-//! Le backend de capture *live* (Npcap/libpcap) n'est pas encore branché :
-//! c'est une couche mince au-dessus de [`packet::parse`] (phase 2, voir
-//! `core-rs/README.md`). En attendant, le crate traite les fichiers PCAP et
-//! sert de banc de mesure.
+//! - [`stats`] : compteurs et résumé de session ;
+//! - `live` (feature `live`, module [`live`]) : capture live Npcap/libpcap
+//!   chargée dynamiquement, sans dépendance ;
+//! - [`config`] : seuils par défaut et lecture de la section `[Rules]`
+//!   d'`okami.conf`.
 //!
 //! Aucune dépendance externe : le crate compile et se teste hors ligne.
 

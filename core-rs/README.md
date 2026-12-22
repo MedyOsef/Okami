@@ -5,11 +5,15 @@ détection, sans dépendance externe. Il sert de banc d'essai pour sortir le
 traitement du trafic du runtime Python, sans toucher à l'interface ni au
 modèle IA, qui restent côté Python.
 
-**État : fondations + capture live (phases 1 et 2).** Le crate lit `.pcap`
-et `.pcapng`, applique les mêmes règles que `okami/detection/`, et produit
-des alertes en texte ou en JSONL. Avec la feature `live`, il capture aussi
+**État : fondations, capture live et intégration Python (phases 1 à 3).**
+Le crate lit `.pcap` et `.pcapng`, applique les mêmes règles que
+`okami/detection/`, lit la section `[Rules]` d'`okami.conf` et produit des
+alertes en texte ou en JSONL. Avec la feature `live`, il capture aussi
 directement sur une interface (Npcap sous Windows, libpcap sous Unix),
-chargés dynamiquement : toujours aucun crate externe.
+chargés dynamiquement : toujours aucun crate externe. Côté Python,
+`okami/core/rust_core.py` pilote le binaire en sous-processus JSONL (avec
+repli sur `replay_packets` s'il manque) et `compare_cores.py` valide les
+deux moteurs sur une même capture.
 
 ## Construire et tester
 
@@ -38,12 +42,19 @@ cargo +stable-x86_64-pc-windows-gnu test
 okami-core --pcap capture.pcapng
 okami-core --pcap capture.pcap --jsonl
 okami-core --pcap capture.pcap --local 192.168.1.10 --syn-threshold 30
+okami-core --pcap capture.pcap --conf okami.conf --jsonl
+okami-core --pcap capture.pcap --limit 1000 --jsonl
 
 # Capture live (binaire construit avec --features live)
 okami-core --list-ifaces
 okami-core --iface "Ethernet" --bpf "tcp port 80" --jsonl
 okami-core --iface '\Device\NPF_Loopback' --count 100
 ```
+
+Sans `--conf`, la variable `OKAMI_CONF` (si définie et si le fichier existe)
+est lue ; sinon les seuils par défaut du `RuleSet` Python s'appliquent. Les
+options de seuil passées en CLI (`--window`, `--syn-threshold`, …) priment
+sur le fichier, quel que soit l'ordre des arguments.
 
 Sous Windows, le chargeur essaie d'abord `System32\Npcap\wpcap.dll` (mode
 natif de Npcap), puis `wpcap.dll` (mode compatible WinPcap). Le motif :
@@ -70,8 +81,12 @@ IPv4 25 · IPv6 0 · malformés 0 · alertes 1
 
 ```json
 {"type":"alert","ts":1797000000.000000,"kind":"scan_syn","src":"203.0.113.7","dst":"10.0.0.9","message":"[ALERTE] Scan SYN détecté de 203.0.113.7 et signalé 2026-12-11 14:40:00 UTC"}
-{"type":"summary","packets":25,"bytes":1350,"alerts":1,"malformed":0,"seconds":0.240,"pps":104.2,"tcp":25,"udp":0,"icmp":0,"arp":0,"other":0,"ipv4":25,"ipv6":0}
+{"type":"summary","packets":25,"bytes":1350,"alerts":1,"malformed":0,"seconds":0.240,"pps":104.2,"tcp":25,"udp":0,"icmp":0,"arp":0,"other":0,"ipv4":25,"ipv6":0,"first_at":1797000000.000000,"last_at":1797000000.240000}
 ```
+
+Quand la capture contient des paquets, le résumé porte aussi `first_at` et
+`last_at` (horodatages PCAP du premier et du dernier paquet), utilisés par
+le pont Python pour recalculer la durée et le score des sources.
 
 Les horodatages sont en **UTC** : le crate n'embarque pas de base de fuseaux
 horaire. L'interface Python, qui a `datetime`, les localise à l'affichage.
@@ -102,6 +117,8 @@ français de la version Python.
 | `--promisc` | Mode promiscuous en live (désactivé par défaut) |
 | `--count <n>` | Arrêt de la capture live après n paquets |
 | `--bpf <filtre>` | Filtre BPF de la capture live |
+| `--conf <fichier>` | `okami.conf` à lire (section `[Rules]`), strict : absent = erreur |
+| `--limit <n>` | N'analyse que les n premiers paquets d'un fichier |
 | `--jsonl` | Sortie NDJSON |
 | `--local <ip>` | Source à ne jamais signaler (répétable) |
 | `--window <s>` | Fenêtre glissante des scans (20) |
@@ -111,8 +128,11 @@ français de la version Python.
 | `--grace <s>` | Grâce ACK après démarrage (30) |
 
 Les autres seuils (`fin`, `null`, `xmas`, `udp`, `icmp`, `arp`, `port0`,
-`udp_flood`, `icmp_flood`, purge) ont les valeurs par défaut du `RuleSet`
-Python. La lecture d'`okami.conf` viendra avec l'intégration.
+`udp_flood`, `icmp_flood`, purge) viennent d'`okami.conf` section `[Rules]`
+ou, à défaut, des valeurs par défaut du `RuleSet` Python. Le parseur INI est
+minimal (pas de valeurs multi-lignes ni d'interpolation) ; les bornes et les
+replis sur valeur illisible reproduisent `okami/config.py`. La clé
+`max_flows` (20 000) est une extension Rust absente d'`okami.conf.example`.
 
 ## Architecture
 
@@ -173,16 +193,20 @@ paquet ne dépend plus de la taille de la fenêtre.
   avec détection UDP et résumé `received`/`dropped`). Le chemin Unix
   (`dlopen` de libpcap) compile pour `x86_64-unknown-linux-gnu` mais n'a pas
   été exécuté sur une machine Linux/macOS dans cette passe.
-- **Pas de lecture d'`okami.conf`.** Les seuils non exposés en CLI gardent
-  les valeurs par défaut.
+- **Pont Python par sous-processus JSONL**, pas par PyO3 : pas d'extension
+  native à compiler ni d'empaquetage par wheel, au prix d'un lancement de
+  processus par fichier. `okami/core/rust_core.py` retrouve le binaire via
+  `OKAMI_CORE_BIN`, `core-rs/target/{release,debug}/okami-core` ou le `PATH`,
+  et l'appelant garde `replay_packets` en repli s'il manque.
+- **Table de flux non exposée** pour les 15 caractéristiques NSL-KDD : le
+  pont transmet pour l'instant les alertes, pas les flux. L'IA reste sur le
+  moteur Python.
 - **Extensions IPv6 non parcourues.** Les en-têtes d'extension (Hop-by-Hop,
   Routing, Fragment) ne sont pas déroulés : TCP/UDP/ICMP doivent suivre
   directement l'en-tête IPv6.
 - **PCAPNG multi-sections à endianness mixte refusé.** Une seule endianness
   par fichier ; les sections à résolution différente (`if_tsresol`) sont
   gérées.
-- **Pas encore de pont Python.** L'intégration (PyO3 ou sous-processus
-  JSONL) est prévue en phase 3.
 
 ## Roadmap
 
@@ -212,13 +236,20 @@ paquet ne dépend plus de la taille de la fenêtre.
 
 ### Phase 3 — intégration à Ōkami
 
-- [ ] Lecture d'`okami.conf` (section `[Rules]`) partagée avec Python
-- [ ] Pont PyO3 (module `okami_core`) ou sous-processus JSONL, au choix
-      selon le coût d'empaquetage
-- [ ] Table de flux exposée pour les caractéristiques NSL-KDD
+- [x] Lecture d'`okami.conf` (section `[Rules]`) partagée avec Python :
+      mêmes clés, bornes et replis, `--conf` et `$OKAMI_CONF`
+- [x] Pont Python par sous-processus JSONL (`okami/core/rust_core.py`),
+      branché dans `replay_pcap.py --engine auto|rust|python` avec repli
+      sur `replay_packets` ; pas de PyO3 retenu
+- [ ] Table de flux exposée pour les caractéristiques NSL-KDD (l'IA reste
+      sur le moteur Python)
 - [ ] Bascule de l'interface Python vers le cœur Rust, avec repli Python
-      si le module natif manque
-- [ ] Comparaison des alertes Python/Rust sur un corpus de captures
+      si le binaire manque
+- [x] Comparaison des alertes Python/Rust sur un corpus synthétique
+      couvrant les 13 règles (`compare_cores.py`, `tests/test_rust_core.py`) :
+      types, sources, destinations, horodatages et messages identiques
+- [ ] Validation croisée sur un corpus de captures réelles (même script)
+- [ ] Pont live en streaming (alertes au fil de la capture) vers l'UI
 
 ### Phase 4 — distribution
 

@@ -11,6 +11,16 @@ from .pcap_writer import (
     write_capture,
 )
 from .replay import ReplayAlert, ReplayReport, replay_packets
+from .rust_core import (
+    RustAlert,
+    RustCoreError,
+    RustReport,
+    compare_reports,
+    core_available,
+    find_core_binary,
+    replay_pcap,
+    run_pcap,
+)
 
 __all__ = [
     "BanDecision",
@@ -20,12 +30,20 @@ __all__ = [
     "PcapRotator",
     "ReplayAlert",
     "ReplayReport",
+    "RustAlert",
+    "RustCoreError",
+    "RustReport",
     "Sniffer",
     "ban_command",
+    "compare_reports",
+    "core_available",
+    "find_core_binary",
     "next_path",
     "pcap_format_for_path",
     "replay_packets",
+    "replay_pcap",
     "rss_mb",
+    "run_pcap",
     "sample_step",
     "should_rotate",
     "unban_command",

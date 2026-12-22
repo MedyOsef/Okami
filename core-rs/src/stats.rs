@@ -58,8 +58,8 @@ impl Stats {
     }
 
     pub fn finish(&mut self) {
-        // Rien à consolider pour l'instant : `finished` est mis à jour à
-        // chaque paquet. Conservé pour la future source live.
+        // Rien à consolider : `finished` suit déjà chaque paquet observé
+        // (fichier ou live). Conservé pour l'API publique.
     }
 
     pub fn seconds(&self) -> f64 {
@@ -99,6 +99,12 @@ impl Stats {
         );
         if let Some(received) = self.live_received {
             out.push_str(&format!(",\"received\":{received}"));
+        }
+        if self.packets > 0 {
+            out.push_str(&format!(
+                ",\"first_at\":{:.6},\"last_at\":{:.6}",
+                self.started, self.finished
+            ));
         }
         if let Some(dropped) = self.live_dropped {
             out.push_str(&format!(",\"dropped\":{dropped}"));
@@ -154,7 +160,9 @@ mod tests {
         assert_eq!(stats.pps(), 1.0);
         let json = stats.to_json();
         assert!(json.contains("\"packets\":2"));
-        assert!(json.ends_with("\"ipv6\":0}"));
+        assert!(json.contains("\"first_at\":10.000000,\"last_at\":12.000000}"));
+        let empty = Stats::new().to_json();
+        assert!(empty.ends_with("\"ipv6\":0}"));
     }
 
     #[test]
@@ -162,9 +170,7 @@ mod tests {
         let mut stats = Stats::new();
         stats.live_received = Some(12);
         stats.live_dropped = Some(1);
-        assert!(stats
-            .to_json()
-            .ends_with("\"ipv6\":0,\"received\":12,\"dropped\":1}"));
+        assert!(stats.to_json().contains("\"received\":12,\"dropped\":1}"));
         assert!(stats.to_human().contains("12 paquets remis, 1 perdus"));
     }
 }

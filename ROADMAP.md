@@ -377,14 +377,26 @@ interface, IA et base en Python. Pas de réécriture complète.
 - [ ] Validation sur une carte physique et comparaison d'alertes avec la
   capture Scapy sur le même trafic.
 
-### Phase 3 — intégration à Ōkami
+### Phase 3 — intégration à Ōkami (en cours)
 
-- [ ] Lecture d'`okami.conf` section `[Rules]`, partagée avec Python.
-- [ ] Pont PyO3 (module `okami_core`) **ou** sous-processus JSONL, selon
-      le coût d'empaquetage ; repli Python si le module natif manque.
-- [ ] Table de flux exposée pour les 15 caractéristiques NSL-KDD.
-- [ ] Comparaison Python/Rust sur un corpus de captures (mêmes alertes,
-      mêmes horodatages), puis bascule de l'interface.
+- ✅ Lecture d'`okami.conf` section `[Rules]` côté Rust, partagée avec
+  Python : mêmes clés, mêmes bornes et replis sur valeur illisible ;
+  `--conf <fichier>` (strict) et `$OKAMI_CONF` (repli sur les défauts si
+  absent) ; les surcharges CLI priment sur le fichier.
+- ✅ Pont Python choisi en **sous-processus JSONL** plutôt qu'en PyO3 :
+  `okami/core/rust_core.py` (`run_pcap`, `replay_pcap`, recherche du binaire
+  via `OKAMI_CORE_BIN` puis `core-rs/target` puis `PATH`), branché dans
+  `replay_pcap.py --engine auto|rust|python` avec repli sur
+  `replay_packets` si le binaire manque. Le résumé Rust porte
+  `first_at`/`last_at` pour recalculer durée et score côté Python.
+- ✅ Comparaison Python/Rust sur un corpus synthétique couvrant les treize
+  règles et les sources locales (`compare_cores.py`, `tests/test_rust_core.py`) :
+  types, sources, destinations, horodatages et messages identiques (les
+  horodatages sont normalisés, Python en heure locale et Rust en UTC).
+- [ ] Table de flux exposée pour les 15 caractéristiques NSL-KDD (l'IA
+  reste sur le moteur Python).
+- [ ] Validation croisée sur des captures réelles, puis bascule de
+  l'interface (rejeu et live en streaming) vers le cœur Rust.
 
 ### Phase 4 — distribution
 

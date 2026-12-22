@@ -67,12 +67,17 @@ l'interface et, si vous le souhaitez, sur Discord.
   d'état (flux IA, saturation mémoire), menu **Outils** (tableau de
   bord, top des suspects, rejeu PCAP, exports CSV/JSON, rapport
   quotidien).
-- **Cœur Rust (fondations + capture live)** : le crate `core-rs/` relit
-  `.pcap` et `.pcapng`, applique les treize règles hors de Python et sort
-  en texte ou JSONL, sans dépendance externe ; avec la feature `live`, il
-  capture aussi sur une interface via Npcap/libpcap chargés dynamiquement.
-  Mesuré à 1 M de paquets en 0,85 s sur une capture synthétique ; le pont
-  Python reste en phase 3 — voir [`core-rs/README.md`](core-rs/README.md).
+- **Cœur Rust (fondations + capture live + pont Python)** : le crate
+  `core-rs/` relit `.pcap` et `.pcapng`, lit `okami.conf` (`[Rules]`),
+  applique les treize règles hors de Python et sort en texte ou JSONL, sans
+  dépendance externe ; avec la feature `live`, il capture aussi sur une
+  interface via Npcap/libpcap chargés dynamiquement. Le pont
+  `okami/core/rust_core.py` pilote le binaire en sous-processus JSONL (repli
+  sur le moteur Python s'il manque) ; `replay_pcap.py` l'utilise en mode
+  automatique (`--engine auto|python|rust`) et `compare_cores.py` vérifie la
+  concordance des deux moteurs sur une même capture (les treize règles
+  concordent sur corpus synthétique). Mesuré à 1 M de paquets en 0,85 s sur
+  une capture synthétique — voir [`core-rs/README.md`](core-rs/README.md).
 
 ## Installation
 
@@ -210,7 +215,8 @@ tests/                   tests pytest (aucune fenêtre ouverte)
 build_exe.py             construction de l'exécutable PyInstaller
 fit_scaler.py            régénère model/standard_scaler.pkl (depuis KDDTrain+)
 evaluate_kddtest.py      évaluation du modèle sur KDDTest+
-replay_pcap.py           rejeu hors ligne d'un fichier .pcap
+replay_pcap.py           rejeu hors ligne d'un fichier .pcap (Python ou Rust)
+compare_cores.py         comparaison croisée Python/Rust sur une capture
 training/                réentraînement reproductible (remplace le notebook)
 ├── nslkdd.py            colonnes NSL-KDD, encodage partagé par les scripts
 └── train.py             entraînement + évaluation + docs/pr_curve.png

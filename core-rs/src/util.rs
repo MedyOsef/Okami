@@ -10,7 +10,7 @@ pub fn now_unix() -> f64 {
         .unwrap_or(0.0)
 }
 
-/// Convertit un temps Unix en `JJ/MM/AAAA HH:MM:SS` (UTC).
+/// Convertit un temps Unix en `AAAA-MM-JJ HH:MM:SS UTC`.
 ///
 /// Le cœur Rust reste volontairement sans dépendance : il n'a pas de fuseau
 /// horaire. Les messages destinés à l'utilisateur sont donc horodatés en UTC

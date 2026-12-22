@@ -27,6 +27,12 @@ from scapy.utils import PcapReader
 
 from okami import config
 from okami.core import replay_packets
+from okami.core.rust_core import (
+    RustCoreError,
+    core_available,
+    run_pcap,
+    to_replay_report,
+)
 from okami.detection.rules import RuleSet
 
 
@@ -55,6 +61,11 @@ def main(argv: list[str] | None = None) -> int:
         "--json", type=Path, default=None, metavar="FICHIER",
         help="écrire le rapport complet au format JSON",
     )
+    parser.add_argument(
+        "--engine", choices=("auto", "python", "rust"), default="auto",
+        help="moteur de rejeu : auto = cœur Rust s'il est compilé (sans --ml), "
+             "sinon Python",
+    )
     args = parser.parse_args(argv)
 
     if not args.pcap.exists():
@@ -69,21 +80,46 @@ def main(argv: list[str] | None = None) -> int:
     }
     rules = RuleSet.from_config()
 
-    try:
-        with PcapReader(str(args.pcap)) as reader:
-            report = replay_packets(
-                reader,
-                rules=rules,
-                local_srcs=local_ips,
-                use_ml=args.ml,
-                max_packets=args.limit,
-            )
-    except Exception as exc:  # pcap tronqué, format inconnu, lecture impossible
-        print(f"Lecture impossible ({args.pcap}) : {exc}")
+    engine = args.engine
+    if engine == "auto":
+        engine = "rust" if not args.ml and core_available() else "python"
+    if engine == "rust" and args.ml:
+        print(
+            "L'inférence IA n'existe qu'avec le moteur Python : "
+            "utilisez --engine python avec --ml."
+        )
         return 2
 
+    if engine == "rust":
+        try:
+            conf_path = config.CONFIG_FILE if config.CONFIG_FILE.exists() else None
+            report = to_replay_report(
+                run_pcap(
+                    args.pcap, local_srcs=local_ips, max_packets=args.limit,
+                    conf_path=conf_path,
+                ),
+                rules=rules,
+            )
+        except RustCoreError as exc:
+            print(f"Rejeu Rust impossible ({args.pcap}) : {exc}")
+            return 2
+    else:
+        try:
+            with PcapReader(str(args.pcap)) as reader:
+                report = replay_packets(
+                    reader,
+                    rules=rules,
+                    local_srcs=local_ips,
+                    use_ml=args.ml,
+                    max_packets=args.limit,
+                )
+        except Exception as exc:  # pcap tronqué, format inconnu, lecture impossible
+            print(f"Lecture impossible ({args.pcap}) : {exc}")
+            return 2
+
+    moteur = "cœur Rust" if engine == "rust" else "Python"
     print(f"Rejeu de {args.pcap} — {report.packets} paquets, "
-          f"{report.duration:.1f} s de trafic")
+          f"{report.duration:.1f} s de trafic ({moteur})")
     if report.first_at is not None:
         print(f"Période : {_stamp(report.first_at)} → "
               f"{_stamp(report.last_at or report.first_at)}")

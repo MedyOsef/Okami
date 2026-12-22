@@ -15,7 +15,7 @@ use std::io::{BufWriter, Write};
 use std::net::IpAddr;
 use std::path::PathBuf;
 
-use okami_core::{run_reader, Core, PcapReader, RuleConfig};
+use okami_core::{Core, PcapReader, RuleConfig};
 
 const HELP: &str = "\
 okami-core — cœur de capture/détection d'Ōkami
@@ -32,13 +32,16 @@ SOURCE
   --list-ifaces           Liste les interfaces capturables
   --promisc               Mode promiscuous en live (désactivé par défaut)
   --count <n>             Arrêt de la capture live après n paquets
+  --limit <n>             Analyse des n premiers paquets d'un fichier
   --bpf <filtre>          Filtre BPF (ex. \"tcp port 80\", live uniquement)
 
 OPTIONS
+  --conf <fichier>        okami.conf à lire (section [Rules]) ; défaut :
+                          $OKAMI_CONF s'il est défini, sinon les défauts
   --jsonl                 Sortie NDJSON (une alerte par ligne + résumé)
   --local <ip>            Adresse locale à ne jamais signaler (répétable)
 
-SEUILS (défauts = okami.conf [Rules])
+SEUILS (défauts = okami.conf [Rules], surchargés par ces options)
   --window <s>            Fenêtre glissante des scans (20)
   --syn-threshold <n>     SYN pour un scan SYN (20)
   --ack-threshold <n>     ACK pour « hors connexion » (10)
@@ -70,8 +73,16 @@ fn run() -> Result<(), String> {
     let mut list_ifaces = false;
     let mut promisc = false;
     let mut count: Option<u64> = None;
+    let mut limit: Option<u64> = None;
+    let mut conf: Option<PathBuf> = None;
     let mut local: HashSet<IpAddr> = HashSet::new();
-    let mut cfg = RuleConfig::default();
+    // Surcharges CLI conservées à part : elles s'appliquent après la lecture
+    // d'okami.conf, quel que soit l'ordre des options sur la ligne.
+    let mut window: Option<f64> = None;
+    let mut grace: Option<f64> = None;
+    let mut syn_threshold: Option<usize> = None;
+    let mut ack_threshold: Option<usize> = None;
+    let mut syn_flood_rate: Option<usize> = None;
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -85,6 +96,7 @@ fn run() -> Result<(), String> {
             }
             "--pcap" => pcap = Some(PathBuf::from(next_value(&mut args, "--pcap")?)),
             "--iface" => iface = Some(next_value(&mut args, "--iface")?),
+            "--conf" => conf = Some(PathBuf::from(next_value(&mut args, "--conf")?)),
             "--bpf" => bpf = next_value(&mut args, "--bpf")?,
             "--jsonl" => jsonl = true,
             "--list-ifaces" => list_ifaces = true,
@@ -99,6 +111,16 @@ fn run() -> Result<(), String> {
                 }
                 count = Some(n);
             }
+            "--limit" => {
+                let value = next_value(&mut args, "--limit")?;
+                let n: u64 = value
+                    .parse()
+                    .map_err(|_| format!("--limit : entier invalide « {value} »"))?;
+                if n == 0 {
+                    return Err("--limit doit être >= 1".to_string());
+                }
+                limit = Some(n);
+            }
             "--local" => {
                 let value = next_value(&mut args, "--local")?;
                 let ip: IpAddr = value
@@ -106,32 +128,48 @@ fn run() -> Result<(), String> {
                     .map_err(|_| format!("adresse IP invalide : {value}"))?;
                 local.insert(ip);
             }
-            "--window" => cfg.window = parse_f64(&next_value(&mut args, "--window")?, "--window")?,
-            "--grace" => {
-                cfg.desync_ack_grace = parse_f64(&next_value(&mut args, "--grace")?, "--grace")?
+            "--window" => {
+                window = Some(parse_f64(&next_value(&mut args, "--window")?, "--window")?)
             }
+            "--grace" => grace = Some(parse_f64(&next_value(&mut args, "--grace")?, "--grace")?),
             "--syn-threshold" => {
-                cfg.syn_threshold = parse_usize(
+                syn_threshold = Some(parse_usize(
                     &next_value(&mut args, "--syn-threshold")?,
                     "--syn-threshold",
-                )?
+                )?)
             }
             "--ack-threshold" => {
-                cfg.desync_ack_threshold = parse_usize(
+                ack_threshold = Some(parse_usize(
                     &next_value(&mut args, "--ack-threshold")?,
                     "--ack-threshold",
-                )?
+                )?)
             }
             "--syn-flood-rate" => {
-                cfg.syn_flood_rate = parse_usize(
+                syn_flood_rate = Some(parse_usize(
                     &next_value(&mut args, "--syn-flood-rate")?,
                     "--syn-flood-rate",
-                )?
+                )?)
             }
             other => return Err(format!("option inconnue : {other}\n\n{HELP}")),
         }
     }
 
+    let mut cfg = load_config(conf)?;
+    if let Some(value) = window {
+        cfg.window = value;
+    }
+    if let Some(value) = grace {
+        cfg.desync_ack_grace = value;
+    }
+    if let Some(value) = syn_threshold {
+        cfg.syn_threshold = value;
+    }
+    if let Some(value) = ack_threshold {
+        cfg.desync_ack_threshold = value;
+    }
+    if let Some(value) = syn_flood_rate {
+        cfg.syn_flood_rate = value;
+    }
     cfg.validate()?;
 
     if list_ifaces {
@@ -141,6 +179,9 @@ fn run() -> Result<(), String> {
         return Err("choisissez une seule source : --pcap ou --iface".to_string());
     }
     if let Some(name) = iface {
+        if limit.is_some() {
+            return Err("--limit s'applique à --pcap ; en live, utilisez --count".to_string());
+        }
         return run_live(&name, &bpf, cfg, local, jsonl, promisc, count);
     }
     let pcap = match pcap {
@@ -151,25 +192,31 @@ fn run() -> Result<(), String> {
         }
     };
 
-    let mut reader =
-        PcapReader::open(&pcap).map_err(|err| format!("{} : {err}", pcap.display()))?;
+    let reader = PcapReader::open(&pcap).map_err(|err| format!("{} : {err}", pcap.display()))?;
     let mut core = Core::new(cfg, local);
 
     let stdout = std::io::stdout();
     let mut out = BufWriter::new(stdout.lock());
-    run_reader(&mut reader, &mut core, |alert| {
-        if jsonl {
-            let _ = writeln!(out, "{}", alert.to_json());
-        } else {
-            let _ = writeln!(
-                out,
-                "{}  {}",
-                okami_core::util::format_utc(alert.ts),
-                alert.message
-            );
+    for (index, record) in reader.enumerate() {
+        let record = record.map_err(|err| format!("{} : {err}", pcap.display()))?;
+        let alerts = core.process_record(&record);
+        for alert in &alerts {
+            if jsonl {
+                let _ = writeln!(out, "{}", alert.to_json());
+            } else {
+                let _ = writeln!(
+                    out,
+                    "{}  {}",
+                    okami_core::util::format_utc(alert.ts),
+                    alert.message
+                );
+            }
         }
-    })
-    .map_err(|err| format!("{} : {err}", pcap.display()))?;
+        if limit.is_some_and(|n| (index as u64) + 1 >= n) {
+            break;
+        }
+    }
+    core.finish();
     let _ = out.flush();
     drop(out);
 
@@ -179,6 +226,28 @@ fn run() -> Result<(), String> {
         println!("\n{}", core.stats.to_human());
     }
     Ok(())
+}
+
+/// Charge les seuils : `--conf` (strict), sinon `$OKAMI_CONF` (repli sur les
+/// défauts si le fichier manque, avec avertissement), sinon les défauts.
+fn load_config(conf: Option<PathBuf>) -> Result<RuleConfig, String> {
+    if let Some(path) = conf {
+        return RuleConfig::from_conf_file_strict(&path).map_err(|err| format!("--conf : {err}"));
+    }
+    let env_path = std::env::var("OKAMI_CONF").unwrap_or_default();
+    let env_path = env_path.trim();
+    if env_path.is_empty() {
+        return Ok(RuleConfig::default());
+    }
+    let path = PathBuf::from(env_path);
+    if !path.exists() {
+        eprintln!(
+            "okami-core : config {} absente, seuils par défaut",
+            path.display()
+        );
+        return Ok(RuleConfig::default());
+    }
+    RuleConfig::from_conf_file_strict(&path).map_err(|err| format!("OKAMI_CONF : {err}"))
 }
 
 fn print_interfaces() -> Result<(), String> {
